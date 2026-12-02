@@ -1,0 +1,17 @@
+{
+  "name": "tubes-2-api",
+  "version": "1.0.0",
+  "description": "",
+  "main": "client.js",
+  "scripts": {
+  "start": "node --env-file=.env server.js",
+  "client": "node --env-file=.env client.js"
+},
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "graphql": "^17.1.0"
+  }
+}

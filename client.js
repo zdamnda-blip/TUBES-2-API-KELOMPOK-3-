@@ -1,0 +1,338 @@
+const readline = require('readline/promises');
+const fs = require('fs/promises');
+const path = require('path');
+
+const BASE_URL = 'http://localhost:3000';
+const FOLDER_GRAFIK = path.join(__dirname, 'grafik');
+
+const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout
+});
+
+// -----------------------------------------------------------------------------
+// HELPER
+// -----------------------------------------------------------------------------
+
+// Memanggil API. 
+async function panggil(metode, alamat, body) {
+    const opsi = { method: metode, headers: {} };
+    if (body) {
+        opsi.headers['Content-Type'] = 'application/json';
+        opsi.body = JSON.stringify(body);
+    }
+    try {
+        return await fetch(BASE_URL + alamat, opsi);
+    } catch (err) {
+        throw new Error('Server tidak dapat dihubungi. Pastikan server sudah berjalan.');
+    }
+}
+
+// Mengambil data JSON dari respons.
+async function ambilData(respons) {
+    const data = await respons.json();
+    if (!respons.ok) {
+        console.log(`Gagal [${respons.status}]: ${data.error}`);
+        return null;
+    }
+    return data;
+}
+
+// Menampilkan hasil hapus 
+async function hapusData(respons) {
+    if (respons.status === 204) {
+        console.log('Berhasil menghapus data.');
+        return;
+    }
+    await ambilData(respons); 
+}
+
+// Menampilkan satu season
+function cetakSeason(s) {
+    console.log(`\nSeason ${s.nomor}`);
+    console.log(`  ID season      : ${s.id}`);
+    console.log(`  Tahun rilis    : ${s.tahunRilis}`);
+    if (s.jumlahEpisode !== undefined) {
+        console.log(`  Jumlah episode : ${s.jumlahEpisode}`);
+    }
+    console.log('  Tanggal rilis  : ' + (s.tanggalRilis || '-'));
+    console.log('  Rating season  : ' + (s.ratingSeason || '-'));
+}
+
+// Menampilkan daftar season
+function cetakDaftarSeason(daftar) {
+    if (daftar.length === 0) {
+        console.log('Belum ada season.');
+        return;
+    }
+    console.log(`Ditemukan ${daftar.length} season`);
+    for (const s of daftar) {
+        console.log(`  [${s.id}] Season ${s.nomor}  rilis ${s.tahunRilis}  ${s.jumlahEpisode} episode`);
+    }
+}
+
+// Menampilkan statistik per season
+function cetakStatistik(daftar) {
+    if (daftar.length === 0) {
+        console.log('Belum ada data untuk dihitung.');
+        return;
+    }
+    for (const s of daftar) {
+        console.log(`\nSeason ${s.season}`);
+        console.log(`  Jumlah episode    : ${s.jumlahEpisode}`);
+        console.log(`  Rata-rata rating  : ${s.rataRating}`);
+        console.log(`  Total durasi      : ${s.totalDurasiMenit} menit`);
+    }
+}
+
+// Menampilkan satu episode dalam bentuk rincian
+function cetakEpisode(e) {
+    console.log(`\n${e.judul}`);
+    console.log(`  ID episode : ${e.id}`);
+    console.log(`  Season ID  : ${e.seasonId}`);
+    console.log(`  Episode ke : ${e.nomor}`);
+    console.log(`  Durasi     : ${e.durasiMenit} menit`);
+    console.log(`  Rating     : ${e.rating}`);
+    console.log(`  Tanggal tayang : ${e.tanggalTayang || '-'}`);
+    if (e.sinopsis) {
+        console.log(`  Sinopsis   : ${e.sinopsis}`);
+    }
+}
+
+// Menampilkan daftar episode, dikelompokkan per season
+function cetakDaftarEpisode(daftar) {
+    if (daftar.length === 0) {
+        console.log('Tidak ada episode yang cocok.');
+        return;
+    }
+    console.log(`Ditemukan ${daftar.length} episode`);
+
+    const urut = [...daftar].sort((a, b) => a.seasonId - b.seasonId || a.nomor - b.nomor);
+    const panjangJudul = Math.max(...urut.map((e) => e.judul.length));
+    let seasonSekarang = null;
+
+    for (const e of urut) {
+        if (e.seasonId !== seasonSekarang) {
+            seasonSekarang = e.seasonId;
+            console.log(`\nSEASON ID ${e.seasonId}`);
+        }
+        console.log(`  [${e.id}] Ep ${e.nomor}  ${e.judul.padEnd(panjangJudul)}  ${e.durasiMenit} menit  rating ${e.rating}`);
+    }
+}
+
+async function tanya(pertanyaan) {
+    return (await rl.question(pertanyaan)).trim();
+}
+
+// Mengubah teks jadi angka. 
+function keAngka(teks) {
+    return teks === '' ? null : Number(teks);
+}
+
+// -----------------------------------------------------------------------------
+// MENU SEASON
+// -----------------------------------------------------------------------------
+async function lihatSeason() {
+    const data = await ambilData(await panggil('GET', '/season'));
+    if (data) cetakDaftarSeason(data);
+}
+
+async function detailSeason() {
+    const id = await tanya('ID season: ');
+    const data = await ambilData(await panggil('GET', `/season/${id}`));
+    if (data) cetakSeason(data);
+}
+
+async function tambahSeason() {
+    const body = {
+        nomor: keAngka(await tanya('Nomor season: ')),
+        tahunRilis: keAngka(await tanya('Tahun rilis: ')),
+        tanggalRilis: await tanya('Tanggal rilis (YYYY-MM-DD): '),
+        jumlahEpisode: keAngka(await tanya('Jumlah episode: ')),
+        ratingSeason: keAngka(await tanya('Rating season (0-10): '))
+       
+    };
+    const data = await ambilData(await panggil('POST', '/season', body));
+    if (data) {
+        console.log('Berhasil menambah season.');
+        cetakSeason(data);
+    }
+}
+
+async function ubahSeason() {
+    const id = await tanya('ID season yang diubah: ');
+    const body = {
+        nomor: keAngka(await tanya('Nomor season baru: ')),
+        tahunRilis: keAngka(await tanya('Tahun rilis baru: ')),
+        tanggalRilis: await tanya('Tanggal rilis baru (YYYY-MM-DD): '),
+        jumlahEpisode: keAngka(await tanya('Jumlah episode baru: ')),
+        ratingSeason: keAngka(await tanya('Rating season baru (0-10): '))
+    };
+    const data = await ambilData(await panggil('PUT', `/season/${id}`, body));
+    if (data) {
+        console.log('Berhasil mengubah season.');
+        cetakSeason(data);
+    }
+}
+
+async function hapusSeason() {
+    const id = await tanya('ID season yang dihapus: ');
+    await hapusData(await panggil('DELETE', `/season/${id}`));
+}
+
+// -----------------------------------------------------------------------------
+// MENU EPISODE
+// -----------------------------------------------------------------------------
+async function lihatEpisode() {
+    const seasonId = await tanya('Season berapa? (tekan Enter untuk semua season): ');
+    const minRating = await tanya('Rating minimal berapa? (tekan Enter untuk semua rating): ');
+    const q = await tanya('Judul mengandung kata apa? (tekan Enter untuk semua judul): ');
+
+    const params = new URLSearchParams();
+    if (seasonId) params.set('seasonId', seasonId);
+    if (minRating) params.set('minRating', minRating);
+    if (q) params.set('q', q);
+
+    const alamat = params.toString() ? `/episode?${params}` : '/episode';
+    const data = await ambilData(await panggil('GET', alamat));
+    if (data) cetakDaftarEpisode(data);
+}
+
+async function detailEpisode() {
+    const id = await tanya('ID episode: ');
+    const data = await ambilData(await panggil('GET', `/episode/${id}`));
+    if (data) cetakEpisode(data);
+}
+
+async function inputEpisode() {
+    return {
+        seasonId: keAngka(await tanya('seasonId: ')),
+        nomor: keAngka(await tanya('Nomor episode: ')),
+        judul: await tanya('Judul: '),
+        durasiMenit: keAngka(await tanya('Durasi (menit): ')),
+        rating: keAngka(await tanya('Rating (0-10): ')),
+        tanggalTayang: await tanya('Tanggal tayang (YYYY-MM-DD): '),
+        sinopsis: await tanya('Sinopsis: ')
+    };
+}
+
+async function tambahEpisode() {
+    const body = await inputEpisode();
+    const data = await ambilData(await panggil('POST', '/episode', body));
+    if (data) {
+        console.log('Berhasil menambah episode.');
+        cetakEpisode(data);
+    }
+}
+
+async function ubahEpisode() {
+    const id = await tanya('ID episode yang diubah: ');
+    const body = await inputEpisode();
+    const data = await ambilData(await panggil('PUT', `/episode/${id}`, body));
+    if (data) {
+        console.log('Berhasil mengubah episode.');
+        cetakEpisode(data);
+    }
+}
+
+async function hapusEpisode() {
+    const id = await tanya('ID episode yang dihapus: ');
+    await hapusData(await panggil('DELETE', `/episode/${id}`));
+}
+
+// -----------------------------------------------------------------------------
+// MENU STATISTIK & GRAFIK
+// -----------------------------------------------------------------------------
+async function lihatStatistik() {
+    const data = await ambilData(await panggil('GET', '/statistik'));
+    if (data) cetakStatistik(data);
+}
+
+// Mengambil gambar PNG dari server lalu menyimpannya ke folder grafik/
+async function simpanGrafik(alamat, namaFile) {
+    const respons = await panggil('GET', alamat);
+    if (!respons.ok) {
+        const data = await respons.json();
+        console.log(`Gagal [${respons.status}]: ${data.error}`);
+        return;
+    }
+    const gambar = Buffer.from(await respons.arrayBuffer());
+    await fs.mkdir(FOLDER_GRAFIK, { recursive: true });
+    const lokasi = path.join(FOLDER_GRAFIK, namaFile);
+    await fs.writeFile(lokasi, gambar);
+    console.log(`Grafik disimpan di: ${lokasi}`);
+}
+
+async function grafikRatingSeason() {
+    await simpanGrafik('/grafik/rating-season', 'rating-season.png');
+}
+
+async function grafikSeason() {
+    const id = await tanya('ID season: ');
+    await simpanGrafik(`/grafik/season/${id}`, `season-${id}.png`);
+}
+
+// -----------------------------------------------------------------------------
+// MENU UTAMA
+// -----------------------------------------------------------------------------
+const MENU_SEASON = {
+    '1': ['Lihat daftar season', lihatSeason],
+    '2': ['Lihat detail season', detailSeason],
+    '3': ['Tambah season', tambahSeason],
+    '4': ['Ubah season', ubahSeason],
+    '5': ['Hapus season', hapusSeason]
+};
+
+const MENU_EPISODE = {
+    '1': ['Lihat daftar episode (bisa difilter)', lihatEpisode],
+    '2': ['Lihat detail episode', detailEpisode],
+    '3': ['Tambah episode', tambahEpisode],
+    '4': ['Ubah episode', ubahEpisode],
+    '5': ['Hapus episode', hapusEpisode]
+};
+
+const MENU_GRAFIK = {
+    '1': ['Grafik rata-rata rating per season', grafikRatingSeason],
+    '2': ['Grafik rating episode dalam satu season', grafikSeason]
+};
+
+
+async function jalankanMenu(judul, menu, labelKeluar) {
+    while (true) {
+        console.log(`\n=== ${judul} ===`);
+        for (const nomor in menu) {
+            console.log(`${nomor}. ${menu[nomor][0]}`);
+        }
+        console.log(`0. ${labelKeluar}`);
+
+        const pilihan = await tanya('Pilih menu: ');
+        if (pilihan === '0') return;
+
+        if (!menu[pilihan]) {
+            console.log('Pilihan tidak valid.');
+            continue;
+        }
+
+        try {
+            await menu[pilihan][1]();
+        } catch (err) {
+            // hanya pesan singkat, tanpa stack trace
+            console.log(`Terjadi masalah: ${err.message}`);
+        }
+    }
+}
+
+const MENU_UTAMA = {
+    '1': ['Kelola season', () => jalankanMenu('KELOLA SEASON', MENU_SEASON, 'Kembali')],
+    '2': ['Kelola episode', () => jalankanMenu('KELOLA EPISODE', MENU_EPISODE, 'Kembali')],
+    '3': ['Hitung statistik', lihatStatistik],
+    '4': ['Tampilkan grafik', () => jalankanMenu('TAMPILKAN GRAFIK', MENU_GRAFIK, 'Kembali')]
+};
+
+async function main() {
+    await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
+    rl.close();
+    console.log('Sampai jumpa.');
+}
+
+main();

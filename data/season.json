@@ -1,0 +1,42 @@
+[
+  {
+    "id": 1,
+    "nomor": 1,
+    "tahunRilis": 2016,
+    "tanggalRilis": "2016-07-15",
+    "jumlahEpisode": 8,
+    "ratingSeason": 8.79
+  },
+  {
+    "id": 2,
+    "nomor": 2,
+    "tahunRilis": 2017,
+    "tanggalRilis": "2017-10-27",
+    "jumlahEpisode": 9,
+    "ratingSeason": 8.41
+  },
+  {
+  "id": 3,
+  "nomor": 3,
+  "tahunRilis": 2019,
+  "tanggalRilis": "2019-07-04",
+  "jumlahEpisode": 8,
+  "ratingSeason": 8.48
+  },
+  {
+    "id": 4,
+    "nomor": 4,
+    "tahunRilis": 2022,
+    "tanggalRilis": "2022-05-27",
+    "jumlahEpisode": 9,
+    "ratingSeason": 8.68
+  },
+  {
+    "id": 5,
+    "nomor": 5,
+    "tahunRilis": 2025,
+    "tanggalRilis": "2025-11-26",
+    "jumlahEpisode": 8,
+    "ratingSeason": 7.84
+  }
+]

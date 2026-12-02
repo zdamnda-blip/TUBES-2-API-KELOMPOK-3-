@@ -1,0 +1,567 @@
+console.log('Kelompok 3');
+console.log('Khesya Chitra Viona Angki_F5512510014');
+console.log('Rianti R Baco_F55125110016');
+console.log('Nazril Ilham Kakame_F5512510026');
+console.log('Zaskia Dian Amanda_F5512510031');
+
+const http = require('http');
+const fs = require('fs/promises');
+const path = require('path');
+
+const PORT = 3000;
+const FILE_SEASON = path.join(__dirname, 'data', 'season.json');
+const FILE_EPISODE = path.join(__dirname, 'data', 'episode.json');
+
+// -----------------------------------------------------------------------------
+// HELPER RESPONS
+// -----------------------------------------------------------------------------
+function kirimJSON(res, statusCode, data) {
+    const body = JSON.stringify(data);
+    res.writeHead(statusCode, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body)
+    });
+    res.end(body);
+}
+
+function kirimError(res, statusCode, pesan) {
+    kirimJSON(res, statusCode, { error: pesan });
+}
+
+// -----------------------------------------------------------------------------
+// HELPER DATA & PERSISTENSI 
+// -----------------------------------------------------------------------------
+async function bacaData(file) {
+    const isi = await fs.readFile(file, 'utf8');
+    return JSON.parse(isi);
+}
+
+async function simpanData(file, data) {
+    await fs.writeFile(file, JSON.stringify(data, null, 2));
+}
+
+// -----------------------------------------------------------------------------
+// HELPER REQUEST
+// -----------------------------------------------------------------------------
+function buatError(statusCode, pesan) {
+    const err = new Error(pesan);
+    err.statusCode = statusCode;
+    return err;
+}
+
+function bacaBody(req) {
+    return new Promise((resolve, reject) => {
+        let body = '';
+        req.on('data', (chunk) => {
+            body += chunk;
+        });
+        req.on('end', () => {
+            if (body === '') return resolve(null);
+            try {
+                resolve(JSON.parse(body));
+            } catch (err) {
+                reject(buatError(400, 'Body request bukan JSON yang valid'));
+            }
+        });
+        req.on('error', reject);
+    });
+}
+
+// Mengubah teks id menjadi angka.
+function ubahKeId(teks) {
+    const id = Number(teks);
+    if (!Number.isInteger(id) || id < 1) return null;
+    return id;
+}
+
+function buatIdBaru(data) {
+    return data.length === 0 ? 1 : Math.max(...data.map((d) => d.id)) + 1;
+}
+
+// -----------------------------------------------------------------------------
+// VALIDASI (tipe data sekarang number, bukan string seperti kode lama)
+// -----------------------------------------------------------------------------
+function bukanObjek(input) {
+    return input === null || typeof input !== 'object' || Array.isArray(input);
+}
+
+function cekSeason(input) {
+    if (bukanObjek(input)) return 'Body harus berupa objek JSON';
+    if (!Number.isInteger(input.nomor) || input.nomor < 1 || input.nomor > 20) {
+        return 'nomor harus bilangan bulat 1 sampai 20';
+    }
+    const tahunIni = new Date().getFullYear();
+    if (!Number.isInteger(input.tahunRilis) || input.tahunRilis < 2000 || input.tahunRilis > tahunIni) {
+        return `tahunRilis harus bilangan bulat 2000 sampai ${tahunIni}`;
+    }
+    if (typeof input.tanggalRilis !== 'string' || !input.tanggalRilis.match(/^\d{4}-\d{2}-\d{2}$/)) {
+        return 'tanggalRilis harus berupa string dalam format YYYY-MM-DD';
+    }
+    if (!Number.isInteger(input.jumlahEpisode) || input.jumlahEpisode < 0) {
+        return 'jumlahEpisode harus bilangan bulat non-negatif';
+    }
+    if (typeof input.ratingSeason !== 'number' || !(input.ratingSeason >= 0 && input.ratingSeason <= 10)) {
+        return 'ratingSeason harus angka 0 sampai 10';
+    }
+    return null;
+}
+
+function cekEpisode(input) {
+    if (bukanObjek(input)) return 'Body harus berupa objek JSON';
+    if (!Number.isInteger(input.seasonId) || input.seasonId < 1) {
+        return 'seasonId harus bilangan bulat positif';
+    }
+    if (!Number.isInteger(input.nomor) || input.nomor < 1) {
+        return 'nomor harus bilangan bulat positif';
+    }
+    if (typeof input.judul !== 'string' || input.judul.trim() === '') {
+        return 'judul wajib diisi (teks)';
+    }
+    if (typeof input.durasiMenit !== 'number' || input.durasiMenit <= 0) {
+        return 'durasiMenit harus angka lebih dari 0';
+    }
+    if (typeof input.rating !== 'number' || !(input.rating >= 0 && input.rating <= 10)) {
+        return 'rating harus angka 0 sampai 10';
+    }
+    if (typeof input.tanggalTayang !== 'string' || !input.tanggalTayang.match(/^\d{4}-\d{2}-\d{2}$/)) {
+        return 'tanggalTayang harus berupa string dalam format YYYY-MM-DD';
+    }
+    if (typeof input.sinopsis !== 'string' || input.sinopsis.trim() === '') {
+        return 'sinopsis wajib diisi (teks)';
+    }
+    return null ;
+}
+
+// -----------------------------------------------------------------------------
+// HANDLER SEASON
+// -----------------------------------------------------------------------------
+
+// GET /season  (ditambah jumlahEpisode hasil hitung)
+async function daftarSeason(req, res) {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    const hasil = seasons.map((s) => ({
+        ...s,
+        jumlahEpisode: episodes.filter((e) => e.seasonId === s.id).length
+    }));
+    kirimJSON(res, 200, hasil);
+}
+
+// GET /season/:id
+async function detailSeason(req, res, id) {
+    const seasons = await bacaData(FILE_SEASON);
+    const item = seasons.find((s) => s.id === id);
+    if (!item) {
+        return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
+    }
+    kirimJSON(res, 200, item);
+}
+
+// POST /season
+async function tambahSeason(req, res) {
+    const input = await bacaBody(req);
+    const pesan = cekSeason(input);
+    if (pesan) return kirimError(res, 400, pesan);
+
+    const seasons = await bacaData(FILE_SEASON);
+    const idBaru = buatIdBaru(seasons);
+    const item = { id: idBaru, nomor: input.nomor, tahunRilis: input.tahunRilis, tanggalRilis: input.tanggalRilis, jumlahEpisode: input.jumlahEpisode, ratingSeason: input.ratingSeason };
+
+    seasons.push(item);
+    await simpanData(FILE_SEASON, seasons);
+
+    res.setHeader('Location', `/season/${idBaru}`);
+    kirimJSON(res, 201, item);
+}
+
+// PUT /season/:id
+async function ubahSeason(req, res, id) {
+    const input = await bacaBody(req);
+    const seasons = await bacaData(FILE_SEASON);
+    const index = seasons.findIndex((s) => s.id === id);
+    if (index === -1) {
+        return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
+    }
+
+    const pesan = cekSeason(input);
+    if (pesan) return kirimError(res, 400, pesan);
+
+    seasons[index] = { id, nomor: input.nomor, tahunRilis: input.tahunRilis, tanggalRilis: input.tanggalRilis, jumlahEpisode: input.jumlahEpisode, ratingSeason: input.ratingSeason };
+    await simpanData(FILE_SEASON, seasons);
+    kirimJSON(res, 200, seasons[index]);
+}
+
+// DELETE /season/:id 
+async function hapusSeason(req, res, id) {
+    const seasons = await bacaData(FILE_SEASON);
+    const index = seasons.findIndex((s) => s.id === id);
+    if (index === -1) {
+        return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
+    }
+
+    const episodes = await bacaData(FILE_EPISODE);
+    if (episodes.some((e) => e.seasonId === id)) {
+        return kirimError(res, 409, 'Season masih memiliki episode. Hapus episodenya terlebih dahulu');
+    }
+
+    seasons.splice(index, 1);
+    await simpanData(FILE_SEASON, seasons);
+    res.writeHead(204);
+    res.end();
+}
+
+// -----------------------------------------------------------------------------
+// HANDLER EPISODE
+// -----------------------------------------------------------------------------
+
+// GET /episode 
+async function daftarEpisode(req, res, url) {
+    let data = await bacaData(FILE_EPISODE);
+
+    const seasonId = url.searchParams.get('seasonId');
+    const minRating = url.searchParams.get('minRating');
+    const q = url.searchParams.get('q');
+
+    if (seasonId !== null) {
+        if (isNaN(Number(seasonId)) || seasonId.trim() === '') {
+            return kirimError(res, 400, 'seasonId harus berupa angka');
+        }
+        data = data.filter((e) => e.seasonId === Number(seasonId));
+    }
+    if (minRating !== null) {
+        if (isNaN(Number(minRating)) || minRating.trim() === '') {
+            return kirimError(res, 400, 'minRating harus berupa angka');
+        }
+        data = data.filter((e) => e.rating >= Number(minRating));
+    }
+    if (q) {
+        data = data.filter((e) => e.judul.toLowerCase().includes(q.toLowerCase()));
+    }
+    kirimJSON(res, 200, data);
+}
+
+// GET /episode/:id
+async function detailEpisode(req, res, id) {
+    const episodes = await bacaData(FILE_EPISODE);
+    const item = episodes.find((e) => e.id === id);
+    if (!item) {
+        return kirimError(res, 404, `episode dengan id ${id} tidak ditemukan`);
+    }
+    kirimJSON(res, 200, item);
+}
+
+// POST /episode
+async function tambahEpisode(req, res) {
+    const input = await bacaBody(req);
+    const pesan = cekEpisode(input);
+    if (pesan) return kirimError(res, 400, pesan);
+
+    // relasi: seasonId harus ada di season.json
+    const seasons = await bacaData(FILE_SEASON);
+    if (!seasons.some((s) => s.id === input.seasonId)) {
+        return kirimError(res, 404, `season dengan id ${input.seasonId} tidak ditemukan`);
+    }
+
+    const episodes = await bacaData(FILE_EPISODE);
+    const idBaru = buatIdBaru(episodes);
+    const item = {
+        id: idBaru,
+        seasonId: input.seasonId,
+        nomor: input.nomor,
+        judul: input.judul.trim(),
+        durasiMenit: input.durasiMenit,
+        rating: input.rating,
+        tanggalTayang: input.tanggalTayang,
+        sinopsis: input.sinopsis.trim()
+    };
+
+    episodes.push(item);
+    await simpanData(FILE_EPISODE, episodes);
+
+    res.setHeader('Location', `/episode/${idBaru}`);
+    kirimJSON(res, 201, item);
+}
+
+// PUT /episode/:id
+async function ubahEpisode(req, res, id) {
+    const input = await bacaBody(req);
+    const episodes = await bacaData(FILE_EPISODE);
+    const index = episodes.findIndex((e) => e.id === id);
+    if (index === -1) {
+        return kirimError(res, 404, `episode dengan id ${id} tidak ditemukan`);
+    }
+
+    const pesan = cekEpisode(input);
+    if (pesan) return kirimError(res, 400, pesan);
+
+    const seasons = await bacaData(FILE_SEASON);
+    if (!seasons.some((s) => s.id === input.seasonId)) {
+        return kirimError(res, 404, `season dengan id ${input.seasonId} tidak ditemukan`);
+    }
+
+    episodes[index] = {
+        id,
+        seasonId: input.seasonId,
+        nomor: input.nomor,
+        judul: input.judul.trim(),
+        durasiMenit: input.durasiMenit,
+        rating: input.rating,
+        tanggalTayang: input.tanggalTayang,
+        sinopsis: input.sinopsis.trim()
+    };
+    await simpanData(FILE_EPISODE, episodes);
+    kirimJSON(res, 200, episodes[index]);
+}
+
+// DELETE /episode/:id
+async function hapusEpisode(req, res, id) {
+    const episodes = await bacaData(FILE_EPISODE);
+    const index = episodes.findIndex((e) => e.id === id);
+    if (index === -1) {
+        return kirimError(res, 404, `episode dengan id ${id} tidak ditemukan`);
+    }
+
+    episodes.splice(index, 1);
+    await simpanData(FILE_EPISODE, episodes);
+    res.writeHead(204);
+    res.end();
+}
+
+// -----------------------------------------------------------------------------
+// STATISTIK 
+// -----------------------------------------------------------------------------
+function hitungStatistik(seasons, episodes) {
+    const urut = [...seasons].sort((a, b) => a.nomor - b.nomor);
+    return urut.map((s) => {
+        const eps = episodes.filter((e) => e.seasonId === s.id);
+        const totalRating = eps.reduce((jumlah, e) => jumlah + e.rating, 0);
+        const totalDurasi = eps.reduce((jumlah, e) => jumlah + e.durasiMenit, 0);
+        return {
+            season: s.nomor,
+            jumlahEpisode: eps.length,
+            rataRating: eps.length === 0 ? 0 : Number((totalRating / eps.length).toFixed(2)),
+            totalDurasiMenit: totalDurasi
+        };
+    });
+}
+
+// GET /statistik
+async function tampilStatistik(req, res) {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    kirimJSON(res, 200, hitungStatistik(seasons, episodes));
+}
+
+// -----------------------------------------------------------------------------
+// GRAFIK (QuickChart)
+// -----------------------------------------------------------------------------
+async function kirimGrafik(res, config) {
+    // isi request ke QuickChart
+    const permintaan = {
+        version: '2',
+        backgroundColor: 'white',
+        width: 700,
+        height: 400,
+        devicePixelRatio: 1,
+        format: 'png',
+        chart: config
+    };
+
+    let respons;
+    try {
+        respons = await fetch('https://quickchart.io/chart', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(permintaan)
+        });
+    } catch (err) {
+        console.error('Network error:', err.message);
+        return kirimError(res, 502, 'QuickChart tidak dapat dihubungi');
+    }
+
+    if (!respons.ok) {
+        console.error(`HTTP error ${respons.status} dari QuickChart`);
+        return kirimError(res, 502, `QuickChart gagal membuat grafik (status ${respons.status})`);
+    }
+
+    const gambar = Buffer.from(await respons.arrayBuffer());
+    res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Content-Length': gambar.length
+    });
+    res.end(gambar);
+}
+
+// GET /grafik/rating-season : grafik batang rata-rata rating per season
+async function grafikRatingSeason(req, res) {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    const statistik = hitungStatistik(seasons, episodes);
+    if (statistik.length === 0) {
+        return kirimError(res, 404, 'Belum ada data season');
+    }
+
+    const config = {
+        type: 'bar',
+        data: {
+            labels: statistik.map((s) => `Season ${s.season}`),
+            datasets: [{
+                label: 'Rata-rata rating',
+                data: statistik.map((s) => s.rataRating),
+                backgroundColor: 'rgba(200, 30, 30, 0.7)'
+            }]
+        },
+        options: {
+            title: { display: true, text: 'Rata-rata Rating per Season - Stranger Things' },
+            scales: { yAxes: [{ ticks: { min: 0, max: 10 } }] }
+        }
+    };
+    await kirimGrafik(res, config);
+}
+
+// GET /grafik/season/:id  :  grafik garis rating tiap episode dalam satu season
+async function grafikSeason(req, res, id) {
+    const seasons = await bacaData(FILE_SEASON);
+    const season = seasons.find((s) => s.id === id);
+    if (!season) {
+        return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
+    }
+
+    const episodes = await bacaData(FILE_EPISODE);
+    const eps = episodes
+        .filter((e) => e.seasonId === id)
+        .sort((a, b) => a.nomor - b.nomor);
+    if (eps.length === 0) {
+        return kirimError(res, 404, `season ${season.nomor} belum memiliki episode`);
+    }
+
+    const config = {
+        type: 'line',
+        data: {
+            labels: eps.map((e) => `Ep ${e.nomor}`),
+            datasets: [{
+                label: `Rating episode Season ${season.nomor}`,
+                data: eps.map((e) => e.rating),
+                borderColor: 'rgb(200, 30, 30)',
+                fill: false
+            }]
+        },
+        options: {
+            title: { display: true, text: `Tren Rating Episode - Season ${season.nomor}` },
+            scales: { yAxes: [{ ticks: { min: 0, max: 10 } }] }
+        }
+    };
+    await kirimGrafik(res, config);
+}
+
+// -----------------------------------------------------------------------------
+// ROUTER
+// -----------------------------------------------------------------------------
+function metodeTidakDidukung(req, res, diizinkan) {
+    res.setHeader('Allow', diizinkan);
+    return kirimError(res, 405, `Method ${req.method} tidak didukung pada endpoint ini`);
+}
+
+async function routerSeason(req, res, segmen) {
+    if (segmen.length > 2) return kirimError(res, 404, 'Endpoint tidak ditemukan');
+
+    // /season
+    if (segmen.length === 1) {
+        if (req.method === 'GET') return daftarSeason(req, res);
+        if (req.method === 'POST') return tambahSeason(req, res);
+        return metodeTidakDidukung(req, res, 'GET, POST');
+    }
+
+    // /season/:id
+    const id = ubahKeId(segmen[1]);
+    if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+
+    if (req.method === 'GET') return detailSeason(req, res, id);
+    if (req.method === 'PUT') return ubahSeason(req, res, id);
+    if (req.method === 'DELETE') return hapusSeason(req, res, id);
+    return metodeTidakDidukung(req, res, 'GET, PUT, DELETE');
+}
+
+async function routerEpisode(req, res, segmen, url) {
+    if (segmen.length > 2) return kirimError(res, 404, 'Endpoint tidak ditemukan');
+
+    // /episode
+    if (segmen.length === 1) {
+        if (req.method === 'GET') return daftarEpisode(req, res, url);
+        if (req.method === 'POST') return tambahEpisode(req, res);
+        return metodeTidakDidukung(req, res, 'GET, POST');
+    }
+
+    // /episode/:id
+    const id = ubahKeId(segmen[1]);
+    if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+
+    if (req.method === 'GET') return detailEpisode(req, res, id);
+    if (req.method === 'PUT') return ubahEpisode(req, res, id);
+    if (req.method === 'DELETE') return hapusEpisode(req, res, id);
+    return metodeTidakDidukung(req, res, 'GET, PUT, DELETE');
+}
+
+async function routerGrafik(req, res, segmen) {
+    if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+
+    // /grafik/rating-season
+    if (segmen.length === 2 && segmen[1] === 'rating-season') {
+        return grafikRatingSeason(req, res);
+    }
+
+    // /grafik/season/:id
+    if (segmen.length === 3 && segmen[1] === 'season') {
+        const id = ubahKeId(segmen[2]);
+        if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+        return grafikSeason(req, res, id);
+    }
+
+    return kirimError(res, 404, 'Endpoint tidak ditemukan');
+}
+
+
+// ===== KEAMANAN =====
+// ===== ALADHAN =====
+// ===== MARATON =====
+// ===== GRAPHQL =====
+
+async function router(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const segmen = url.pathname.split('/').filter(Boolean);
+
+    // [versi]
+    // [keamanan]
+    // [graphql dan maraton]
+
+    if (segmen[0] === 'season') return routerSeason(req, res, segmen);
+    if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
+    if (segmen[0] === 'grafik') return routerGrafik(req, res, segmen);
+
+    if (segmen[0] === 'statistik' && segmen.length === 1) {
+        if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+        return tampilStatistik(req, res);
+    }
+
+    return kirimError(res, 404, 'Endpoint tidak ditemukan');
+}
+
+// -----------------------------------------------------------------------------
+// KERANGKA SERVER
+// -----------------------------------------------------------------------------
+const server = http.createServer(async (req, res) => {
+    console.log(`${new Date().toISOString()} ${req.method} ${req.url}`);
+    try {
+        await router(req, res);
+    } catch (err) {
+        if (err.statusCode) {
+            return kirimError(res, err.statusCode, err.message);
+        }
+        console.error(err);
+        kirimError(res, 500, 'Terjadi kesalahan pada server');
+    }
+});
+
+server.listen(PORT, () => {
+    console.log(`Server berjalan di http://localhost:${PORT}`);
+});
