@@ -523,6 +523,25 @@ async function routerGrafik(req, res, segmen) {
 
 // ===== KEAMANAN =====
 // ===== ALADHAN =====
+const PALU = { lat: -0.8917, lon: 119.8707 };
+
+async function ambilSalat(tanggal) {
+    const [tahun, bulan, hari] = tanggal.split('-');
+    const tanggalAladhan = `${hari}-${bulan}-${tahun}`;
+    const alamat = `https://api.aladhan.com/v1/timings/${tanggalAladhan}` +
+        `?latitude=${PALU.lat}&longitude=${PALU.lon}&method=20&timezonestring=Asia/Makassar`;
+
+    try {
+        const respons = await fetch(alamat, { signal: AbortSignal.timeout(4000) });
+        if (!respons.ok) return null;
+        const hasil = await respons.json();
+        if (hasil.data.date.gregorian.date !== tanggalAladhan) return null;
+        return hasil.data.timings;
+    } catch (err) {
+        return null;
+    }
+}
+
 // ===== MARATON =====
 // ===== GRAPHQL =====
 
