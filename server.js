@@ -12,6 +12,7 @@ const PORT = 3000;
 const FILE_SEASON = path.join(__dirname, 'data', 'season.json');
 const FILE_EPISODE = path.join(__dirname, 'data', 'episode.json');
 const auth = require('./auth');
+const { graphql, buildSchema, parse } = require('graphql');
 const FILE_USER = path.join(__dirname, 'data', 'users.json');
 
 // -----------------------------------------------------------------------------
@@ -565,7 +566,173 @@ async function ambilSalat(tanggal) {
 }
 
 // ===== MARATON =====
+const DURASI_SALAT_MENIT = 30;
+const SALAT_DICEK = ['Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+function jamWita(ms) {
+  return new Date(ms).toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function waktuSah(mulai) {
+  const tanggal = new Date(`${mulai}:00+08:00`);
+  if (isNaN(tanggal)) return false;
+  const tglWita = new Date(tanggal.getTime() + 8 * 3600000)
+    .toISOString()
+    .slice(0, 10);
+  return tglWita === mulai.slice(0, 10) && jamWita(tanggal.getTime()) === mulai.slice(11, 16);
+}
+
+function susunJadwal(episodes, mulai) {
+  let waktu = new Date(`${mulai}:00+08:00`).getTime();
+  return episodes.map((e) => {
+    const awal = waktu;
+    waktu += e.durasiMenit * 60000;
+    return { episode: e, awal, akhir: waktu };
+  });
+}
+
+function cariBentrok(item, salat, tanggal) {
+  for (const nama of SALAT_DICEK) {
+    const awal = new Date(`${tanggal}T${salat[nama]}:00+08:00`).getTime();
+    const akhir = awal + DURASI_SALAT_MENIT * 60000;
+    if (item.awal < akhir && item.akhir > awal) return nama;
+  }
+  return null;
+}
+
+async function buatMaraton(seasonId, mulai) {
+  const semuaEpisode = await bacaData(FILE_EPISODE);
+  const episodes = semuaEpisode
+    .filter((e) => e.seasonId === seasonId)
+    .sort((a, b) => a.nomor - b.nomor);
+  if (episodes.length === 0) return null;
+
+  const tanggal = mulai.slice(0, 10);
+  const salat = await ambilSalat(tanggal);
+  const jadwal = susunJadwal(episodes, mulai);
+
+  return {
+    seasonId,
+    mulai,
+    selesai: jamWita(jadwal[jadwal.length - 1].akhir),
+    catatan: salat ? null : 'Jadwal salat tidak tersedia',
+    episode: jadwal.map((item) => ({
+      nomor: item.episode.nomor,
+      judul: item.episode.judul,
+      mulai: jamWita(item.awal),
+      selesai: jamWita(item.akhir),
+      bentrokSalat: salat ? cariBentrok(item, salat, tanggal) : null
+    }))
+  };
+}
+
+async function maratonSeason(req, res, segmen, url) {
+  if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+  const id = ubahKeId(segmen[1]);
+  if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+
+  const mulai = url.searchParams.get('mulai');
+  const formatBenar = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(mulai);
+  if (!formatBenar || !waktuSah(mulai)) {
+    return kirimError(res, 400, 'Parameter mulai harus berformat YYYY-MM-DDTHH:mm dan berupa tanggal yang ada');
+  }
+
+  const hasil = await buatMaraton(id, mulai);
+  if (!hasil) return kirimError(res, 404, 'Season tidak ditemukan atau belum punya episode');
+  kirimJSON(res, 200, hasil);
+}
 // ===== GRAPHQL =====
+const schema = buildSchema(`
+  type Episode {
+    id: Int
+    seasonId: Int
+    nomor: Int
+    judul: String
+    tanggalTayang: String
+    durasiMenit: Int
+    rating: Float
+    sinopsis: String
+  }
+  type Season {
+    id: Int
+    nomor: Int
+    ratingSeason: Float
+    episode: [Episode]
+  }
+  type Query {
+    daftarSeason: [Season]
+    episode(id: Int!): Episode
+  }
+  type Mutation {
+    tambahEpisode(
+      seasonId: Int!
+      nomor: Int!
+      judul: String!
+      tanggalTayang: String!
+      durasiMenit: Int!
+      rating: Float!
+      sinopsis: String!
+    ): Episode
+  }
+`);
+
+const resolver = {
+  daftarSeason: async () => {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    return seasons.map((s) => ({
+      ...s,
+      episode: episodes.filter((e) => e.seasonId === s.id)
+    }));
+  },
+  episode: async ({ id }) => {
+    const episodes = await bacaData(FILE_EPISODE);
+    return episodes.find((e) => e.id === id) || null;
+  },
+  tambahEpisode: async (input) => {
+    const pesan = cekEpisode(input);
+    if (pesan) throw new Error(pesan);
+    const seasons = await bacaData(FILE_SEASON);
+    if (!seasons.some((s) => s.id === input.seasonId)) {
+      throw new Error(`season dengan id ${input.seasonId} tidak ditemukan`);
+    }
+    const episodes = await bacaData(FILE_EPISODE);
+    const item = { id: buatIdBaru(episodes), ...input, judul: input.judul.trim() };
+    episodes.push(item);
+    await simpanData(FILE_EPISODE, episodes);
+    return item;
+  }
+};
+
+async function graphqlHandler(req, res) {
+  if (req.method !== 'POST') return metodeTidakDidukung(req, res, 'POST');
+  const body = await bacaBody(req);
+  if (!body || typeof body.query !== 'string') {
+    return kirimError(res, 400, 'Body harus berisi query');
+  }
+
+  let dokumen;
+  try {
+    dokumen = parse(body.query);
+  } catch (err) {
+    return kirimError(res, 400, 'Query tidak valid');
+  }
+
+  const mutasi = dokumen.definitions.some((d) => d.operation === 'mutation');
+  if (mutasi) auth.wajibRole(auth.bacaPengguna(req), ['admin']);
+
+  const hasil = await graphql({
+    schema,
+    source: body.query,
+    rootValue: resolver,
+    variableValues: body.variables
+  });
+  kirimJSON(res, 200, hasil);
+}
 
 async function router(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -580,6 +747,8 @@ async function router(req, res) {
     }
 
     // [graphql dan maraton]
+    if (segmen[0] === 'graphql') return graphqlHandler(req, res);
+    if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
     if (segmen[0] === 'season') return routerSeason(req, res, segmen);
     if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
