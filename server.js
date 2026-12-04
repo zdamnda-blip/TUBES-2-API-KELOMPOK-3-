@@ -565,6 +565,85 @@ async function ambilSalat(tanggal) {
 }
 
 // ===== MARATON =====
+const DURASI_SALAT_MENIT = 30;
+const SALAT_DICEK = ['Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+function jamWita(ms) {
+  return new Date(ms).toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function waktuSah(mulai) {
+  const tanggal = new Date(`${mulai}:00+08:00`);
+  if (isNaN(tanggal)) return false;
+  const tglWita = new Date(tanggal.getTime() + 8 * 3600000)
+    .toISOString()
+    .slice(0, 10);
+  return tglWita === mulai.slice(0, 10) && jamWita(tanggal.getTime()) === mulai.slice(11, 16);
+}
+
+function susunJadwal(episodes, mulai) {
+  let waktu = new Date(`${mulai}:00+08:00`).getTime();
+  return episodes.map((e) => {
+    const awal = waktu;
+    waktu += e.durasiMenit * 60000;
+    return { episode: e, awal, akhir: waktu };
+  });
+}
+
+function cariBentrok(item, salat, tanggal) {
+  for (const nama of SALAT_DICEK) {
+    const awal = new Date(`${tanggal}T${salat[nama]}:00+08:00`).getTime();
+    const akhir = awal + DURASI_SALAT_MENIT * 60000;
+    if (item.awal < akhir && item.akhir > awal) return nama;
+  }
+  return null;
+}
+
+async function buatMaraton(seasonId, mulai) {
+  const semuaEpisode = await bacaData(FILE_EPISODE);
+  const episodes = semuaEpisode
+    .filter((e) => e.seasonId === seasonId)
+    .sort((a, b) => a.nomor - b.nomor);
+  if (episodes.length === 0) return null;
+
+  const tanggal = mulai.slice(0, 10);
+  const salat = await ambilSalat(tanggal);
+  const jadwal = susunJadwal(episodes, mulai);
+
+  return {
+    seasonId,
+    mulai,
+    selesai: jamWita(jadwal[jadwal.length - 1].akhir),
+    catatan: salat ? null : 'Jadwal salat tidak tersedia',
+    episode: jadwal.map((item) => ({
+      nomor: item.episode.nomor,
+      judul: item.episode.judul,
+      mulai: jamWita(item.awal),
+      selesai: jamWita(item.akhir),
+      bentrokSalat: salat ? cariBentrok(item, salat, tanggal) : null
+    }))
+  };
+}
+
+async function maratonSeason(req, res, segmen, url) {
+  if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+  const id = ubahKeId(segmen[1]);
+  if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+
+  const mulai = url.searchParams.get('mulai');
+  const formatBenar = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(mulai);
+  if (!formatBenar || !waktuSah(mulai)) {
+    return kirimError(res, 400, 'Parameter mulai harus berformat YYYY-MM-DDTHH:mm dan berupa tanggal yang ada');
+  }
+
+  const hasil = await buatMaraton(id, mulai);
+  if (!hasil) return kirimError(res, 404, 'Season tidak ditemukan atau belum punya episode');
+  kirimJSON(res, 200, hasil);
+}
 // ===== GRAPHQL =====
 
 async function router(req, res) {
@@ -580,6 +659,7 @@ async function router(req, res) {
     }
 
     // [graphql dan maraton]
+    if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
     if (segmen[0] === 'season') return routerSeason(req, res, segmen);
     if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
