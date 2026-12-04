@@ -17,6 +17,16 @@ const rl = readline.createInterface({
 // Memanggil API. 
 const API_KEY = process.env.API_KEY;
 let token = null;
+let role = null;
+
+function bacaRole(t) {
+    try {
+        const payload = JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString());
+        return payload.role || null;
+    } catch {
+        return null;
+    }
+}
 
 async function panggil(metode, alamat, body) {
     const opsi = { method: metode, headers: { 'X-API-Key': API_KEY } };
@@ -59,7 +69,7 @@ function cetakSeason(s) {
     if (s.jumlahEpisode !== undefined) {
         console.log(`  Jumlah episode : ${s.jumlahEpisode}`);
     }
-    console.log('  Tanggal rilis  : ' + (s.tanggalRilis || '-'));
+    console.log('  Tanggal rilis  : ' + (s.rilis.tanggal || '-'));
     console.log('  Rating season  : ' + (s.ratingSeason || '-'));
 }
 
@@ -283,9 +293,11 @@ async function login() {
     const username = await tanya('Username: ');
     const password = await tanya('Password: ');
     const data = await ambilData(await panggil('POST', '/login', { username, password }));
-    if (!data) return;
+    if (!data) return false;
     token = data.token;
+    role = bacaRole(token);
     console.log('Login berhasil.');
+    return true;
 }
 
 async function jadwalMaraton() {
@@ -309,17 +321,17 @@ async function jadwalMaraton() {
 const MENU_SEASON = {
     '1': ['Lihat daftar season', lihatSeason],
     '2': ['Lihat detail season', detailSeason],
-    '3': ['Tambah season', tambahSeason],
-    '4': ['Ubah season', ubahSeason],
-    '5': ['Hapus season', hapusSeason]
+    '3': ['Tambah season', tambahSeason, true],
+    '4': ['Ubah season', ubahSeason, true],
+    '5': ['Hapus season', hapusSeason, true]
 };
 
 const MENU_EPISODE = {
     '1': ['Lihat daftar episode (bisa difilter)', lihatEpisode],
     '2': ['Lihat detail episode', detailEpisode],
-    '3': ['Tambah episode', tambahEpisode],
-    '4': ['Ubah episode', ubahEpisode],
-    '5': ['Hapus episode', hapusEpisode]
+    '3': ['Tambah episode', tambahEpisode, true],
+    '4': ['Ubah episode', ubahEpisode, true],
+    '5': ['Hapus episode', hapusEpisode, true]
 };
 
 const MENU_GRAFIK = {
@@ -344,6 +356,11 @@ async function jalankanMenu(judul, menu, labelKeluar) {
             continue;
         }
 
+        if (menu[pilihan][2] && role === 'penonton') {
+            console.log('Role penonton tidak diizinkan melakukan tindakan ini.');
+            continue;
+        }
+
         try {
             await menu[pilihan][1]();
         } catch (err) {
@@ -362,8 +379,16 @@ const MENU_UTAMA = {
 };
 
 async function main() {
-    await login();
-    await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
+    let berhasil = false;
+    while (!berhasil) {
+        try {
+            berhasil = await login();
+        } catch (err) {
+            console.log(`Terjadi masalah: ${err.message}`);
+            break;
+        }
+    }
+    if (berhasil) await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
     rl.close();
     console.log('Sampai jumpa.');
 }
