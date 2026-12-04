@@ -12,6 +12,7 @@ const PORT = 3000;
 const FILE_SEASON = path.join(__dirname, 'data', 'season.json');
 const FILE_EPISODE = path.join(__dirname, 'data', 'episode.json');
 const auth = require('./auth');
+const { graphql, buildSchema, parse } = require('graphql');
 const FILE_USER = path.join(__dirname, 'data', 'users.json');
 
 // -----------------------------------------------------------------------------
@@ -645,6 +646,93 @@ async function maratonSeason(req, res, segmen, url) {
   kirimJSON(res, 200, hasil);
 }
 // ===== GRAPHQL =====
+const schema = buildSchema(`
+  type Episode {
+    id: Int
+    seasonId: Int
+    nomor: Int
+    judul: String
+    tanggalTayang: String
+    durasiMenit: Int
+    rating: Float
+    sinopsis: String
+  }
+  type Season {
+    id: Int
+    nomor: Int
+    ratingSeason: Float
+    episode: [Episode]
+  }
+  type Query {
+    daftarSeason: [Season]
+    episode(id: Int!): Episode
+  }
+  type Mutation {
+    tambahEpisode(
+      seasonId: Int!
+      nomor: Int!
+      judul: String!
+      tanggalTayang: String!
+      durasiMenit: Int!
+      rating: Float!
+      sinopsis: String!
+    ): Episode
+  }
+`);
+
+const resolver = {
+  daftarSeason: async () => {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    return seasons.map((s) => ({
+      ...s,
+      episode: episodes.filter((e) => e.seasonId === s.id)
+    }));
+  },
+  episode: async ({ id }) => {
+    const episodes = await bacaData(FILE_EPISODE);
+    return episodes.find((e) => e.id === id) || null;
+  },
+  tambahEpisode: async (input) => {
+    const pesan = cekEpisode(input);
+    if (pesan) throw new Error(pesan);
+    const seasons = await bacaData(FILE_SEASON);
+    if (!seasons.some((s) => s.id === input.seasonId)) {
+      throw new Error(`season dengan id ${input.seasonId} tidak ditemukan`);
+    }
+    const episodes = await bacaData(FILE_EPISODE);
+    const item = { id: buatIdBaru(episodes), ...input, judul: input.judul.trim() };
+    episodes.push(item);
+    await simpanData(FILE_EPISODE, episodes);
+    return item;
+  }
+};
+
+async function graphqlHandler(req, res) {
+  if (req.method !== 'POST') return metodeTidakDidukung(req, res, 'POST');
+  const body = await bacaBody(req);
+  if (!body || typeof body.query !== 'string') {
+    return kirimError(res, 400, 'Body harus berisi query');
+  }
+
+  let dokumen;
+  try {
+    dokumen = parse(body.query);
+  } catch (err) {
+    return kirimError(res, 400, 'Query tidak valid');
+  }
+
+  const mutasi = dokumen.definitions.some((d) => d.operation === 'mutation');
+  if (mutasi) auth.wajibRole(auth.bacaPengguna(req), ['admin']);
+
+  const hasil = await graphql({
+    schema,
+    source: body.query,
+    rootValue: resolver,
+    variableValues: body.variables
+  });
+  kirimJSON(res, 200, hasil);
+}
 
 async function router(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -659,6 +747,7 @@ async function router(req, res) {
     }
 
     // [graphql dan maraton]
+    if (segmen[0] === 'graphql') return graphqlHandler(req, res);
     if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
     if (segmen[0] === 'season') return routerSeason(req, res, segmen);
