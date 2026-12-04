@@ -11,6 +11,8 @@ const path = require('path');
 const PORT = 3000;
 const FILE_SEASON = path.join(__dirname, 'data', 'season.json');
 const FILE_EPISODE = path.join(__dirname, 'data', 'episode.json');
+const auth = require('./auth');
+const FILE_USER = path.join(__dirname, 'data', 'users.json');
 
 // -----------------------------------------------------------------------------
 // HELPER RESPONS
@@ -522,6 +524,26 @@ async function routerGrafik(req, res, segmen) {
 
 
 // ===== KEAMANAN =====
+async function tanganiLogin(req, res) {
+    if (req.method !== 'POST') return metodeTidakDidukung(req, res, 'POST');
+    const input = await bacaBody(req);
+    const lengkap = input !== null
+        && typeof input.username === 'string'
+        && typeof input.password === 'string';
+    if (!lengkap) return kirimError(res, 400, 'Body harus memuat username dan password');
+
+    const users = await bacaData(FILE_USER);
+    const user = users.find((u) => u.username === input.username);
+    if (!user || !auth.passwordCocok(input.password, user)) {
+        return kirimError(res, 401, 'Username atau password salah');
+    }
+    kirimJSON(res, 200, {
+        token: auth.buatToken(user),
+        tokenType: 'Bearer',
+        expiresIn: auth.MASA_TOKEN
+    });
+}
+
 // ===== ALADHAN =====
 const PALU = { lat: -0.8917, lon: 119.8707 };
 
@@ -551,6 +573,12 @@ async function router(req, res) {
 
     // [versi]
     // [keamanan]
+    auth.periksaApiKey(req);
+    if (segmen[0] === 'login') return tanganiLogin(req, res);
+    if (req.method !== 'GET' && segmen[0] !== 'graphql') {
+        auth.wajibRole(auth.bacaPengguna(req), ['admin']);
+    }
+
     // [graphql dan maraton]
 
     if (segmen[0] === 'season') return routerSeason(req, res, segmen);
