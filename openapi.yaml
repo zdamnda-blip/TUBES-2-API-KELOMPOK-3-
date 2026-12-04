@@ -1,0 +1,558 @@
+openapi: 3.0.3
+info:
+  title: API Stranger Things
+  version: 2.0.0
+  description: |
+    API season dan episode Stranger Things, dengan statistik, grafik, GraphQL, dan
+    jadwal maraton yang menandai episode yang berbenturan dengan waktu salat di
+    Palu (WITA).
+
+    **Versioning lewat URL.** `/v2` adalah versi aktif. `/v1` hanya GET, memakai
+    bentuk lama, dan ditandai deprecated (response memuat header `Sunset`).
+    Alamat tanpa awalan versi memakai bentuk lama.
+    Breaking change `/v2`: pada season, `tahunRilis` dan `tanggalRilis` digabung
+    menjadi `rilis: { tahun, tanggal }`. Input POST dan PUT tidak berubah.
+
+    **Keamanan.** Semua request wajib membawa header `X-API-Key`. POST, PUT, dan
+    DELETE hanya untuk role `admin` (header `Authorization: Bearer <token>`
+    dari `POST /v2/login`). Untuk `/graphql`, hanya mutation yang wajib admin.
+servers:
+  - url: http://localhost:3000
+    description: Server lokal
+
+tags:
+  - name: Auth
+  - name: Season
+  - name: Episode
+  - name: Maraton
+  - name: Statistik
+  - name: Grafik
+  - name: GraphQL
+  - name: v1 (deprecated)
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdSeason:
+      name: id
+      in: path
+      required: true
+      description: ID season (bilangan bulat positif)
+      schema: { type: integer, minimum: 1 }
+    IdEpisode:
+      name: id
+      in: path
+      required: true
+      description: ID episode (bilangan bulat positif)
+      schema: { type: integer, minimum: 1 }
+
+  headers:
+    Sunset:
+      description: Tanggal /v1 dimatikan (format HTTP-date)
+      schema: { type: string, example: "Wed, 30 Jun 2027 00:00:00 GMT" }
+    Location:
+      description: Alamat resource yang baru dibuat
+      schema: { type: string, example: /season/6 }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+      required: [error]
+    LoginInput:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, example: admin_himpunan }
+        password: { type: string, example: rahasia123 }
+    LoginResponse:
+      type: object
+      properties:
+        token: { type: string }
+        tokenType: { type: string, example: Bearer }
+        expiresIn: { type: integer, example: 3600, description: Masa berlaku token dalam detik }
+    SeasonInput:
+      type: object
+      required: [nomor, tahunRilis, tanggalRilis, jumlahEpisode, ratingSeason]
+      properties:
+        nomor: { type: integer, minimum: 1, maximum: 20, example: 5 }
+        tahunRilis: { type: integer, minimum: 2000, description: "Maksimal tahun berjalan", example: 2025 }
+        tanggalRilis: { type: string, format: date, example: "2025-11-26" }
+        jumlahEpisode: { type: integer, minimum: 0, example: 8 }
+        ratingSeason: { type: number, minimum: 0, maximum: 10, example: 8.3 }
+    SeasonV2:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nomor: { type: integer, example: 1 }
+        jumlahEpisode: { type: integer, example: 8 }
+        ratingSeason: { type: number, example: 8.79 }
+        rilis:
+          type: object
+          properties:
+            tahun: { type: integer, example: 2016 }
+            tanggal: { type: string, format: date, example: "2016-07-15" }
+    SeasonV1:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nomor: { type: integer, example: 1 }
+        tahunRilis: { type: integer, example: 2016 }
+        tanggalRilis: { type: string, format: date, example: "2016-07-15" }
+        jumlahEpisode: { type: integer, example: 8 }
+        ratingSeason: { type: number, example: 8.79 }
+    EpisodeInput:
+      type: object
+      required: [seasonId, nomor, judul, durasiMenit, rating, tanggalTayang, sinopsis]
+      properties:
+        seasonId: { type: integer, minimum: 1, example: 1 }
+        nomor: { type: integer, minimum: 1, example: 9 }
+        judul: { type: string, example: "Chapter Nine: Contoh Episode" }
+        durasiMenit: { type: number, minimum: 1, example: 50 }
+        rating: { type: number, minimum: 0, maximum: 10, example: 8.5 }
+        tanggalTayang: { type: string, format: date, example: "2016-07-15" }
+        sinopsis: { type: string, example: "Ringkasan cerita episode." }
+    Episode:
+      allOf:
+        - type: object
+          properties:
+            id: { type: integer, example: 1 }
+        - $ref: '#/components/schemas/EpisodeInput'
+    Statistik:
+      type: object
+      properties:
+        season: { type: integer, example: 1 }
+        jumlahEpisode: { type: integer, example: 8 }
+        rataRating: { type: number, example: 8.79 }
+        totalDurasiMenit: { type: number, example: 405 }
+    Maraton:
+      type: object
+      properties:
+        seasonId: { type: integer, example: 1 }
+        mulai: { type: string, example: "2026-12-05T19:00" }
+        selesai: { type: string, example: "01:35", description: Jam selesai (WITA) }
+        catatan:
+          type: string
+          nullable: true
+          description: Terisi jika jadwal salat tidak tersedia
+        episode:
+          type: array
+          items:
+            type: object
+            properties:
+              nomor: { type: integer }
+              judul: { type: string }
+              mulai: { type: string, example: "19:00" }
+              selesai: { type: string, example: "19:47" }
+              bentrokSalat:
+                type: string
+                nullable: true
+                description: Nama salat yang berbenturan (Dhuhr, Asr, Maghrib, Isha) atau null
+    GraphQLRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          example: "{ daftarSeason { id nomor episode { judul rating } } }"
+        variables:
+          type: object
+          additionalProperties: true
+    GraphQLResponse:
+      type: object
+      description: Hasil GraphQL. Berisi `data`, dan `errors` bila ada kesalahan pada query atau mutation.
+      properties:
+        data: { type: object, nullable: true }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              message: { type: string }
+
+  responses:
+    BadRequest:
+      description: Input atau parameter tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: API key atau token tidak ada, tidak valid, atau kedaluwarsa
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Terautentikasi, tetapi role tidak berhak (bukan admin)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Season masih memiliki episode
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    BadGateway:
+      description: QuickChart tidak dapat dihubungi atau gagal membuat grafik
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+# Default: semua operasi wajib API key
+security:
+  - ApiKeyAuth: []
+
+paths:
+  /v2/login:
+    post:
+      tags: [Auth]
+      summary: Login dan dapatkan token
+      description: Hanya perlu API key. Token berlaku 3600 detik.
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginInput' }
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v2/season:
+    get:
+      tags: [Season]
+      summary: Daftar season (bentuk v2)
+      responses:
+        '200':
+          description: Daftar season
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SeasonV2' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Season]
+      summary: Tambah season (admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SeasonInput' }
+      responses:
+        '201':
+          description: Season dibuat
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeasonV2' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v2/season/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdSeason'
+    get:
+      tags: [Season]
+      summary: Detail season (bentuk v2)
+      responses:
+        '200':
+          description: Detail season
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeasonV2' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Season]
+      summary: Ubah season (admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SeasonInput' }
+      responses:
+        '200':
+          description: Season diubah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeasonV2' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Season]
+      summary: Hapus season (admin), ditolak bila masih punya episode
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      responses:
+        '204': { description: Season dihapus }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v2/season/{id}/maraton:
+    parameters:
+      - $ref: '#/components/parameters/IdSeason'
+    get:
+      tags: [Maraton]
+      summary: Jadwal maraton satu season, dengan penanda bentrok salat (WITA)
+      description: |
+        Bila jadwal salat dari Aladhan tidak tersedia, jadwal tetap keluar dengan
+        `catatan` terisi dan `bentrokSalat` bernilai null.
+      parameters:
+        - name: mulai
+          in: query
+          required: true
+          description: Waktu mulai (dianggap WITA), format YYYY-MM-DDTHH:mm
+          schema: { type: string, example: "2026-12-05T19:00" }
+      responses:
+        '200':
+          description: Jadwal maraton
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Maraton' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v2/episode:
+    get:
+      tags: [Episode]
+      summary: Daftar episode
+      parameters:
+        - name: seasonId
+          in: query
+          description: Saring berdasarkan season
+          schema: { type: integer }
+        - name: minRating
+          in: query
+          description: Rating minimum
+          schema: { type: number }
+        - name: q
+          in: query
+          description: Cari kata pada judul
+          schema: { type: string }
+      responses:
+        '200':
+          description: Daftar episode
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Episode' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Episode]
+      summary: Tambah episode (admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EpisodeInput' }
+      responses:
+        '201':
+          description: Episode dibuat
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Episode' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v2/episode/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdEpisode'
+    get:
+      tags: [Episode]
+      summary: Detail episode
+      responses:
+        '200':
+          description: Detail episode
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Episode' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Episode]
+      summary: Ubah episode (admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EpisodeInput' }
+      responses:
+        '200':
+          description: Episode diubah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Episode' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Episode]
+      summary: Hapus episode (admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      responses:
+        '204': { description: Episode dihapus }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v2/statistik:
+    get:
+      tags: [Statistik]
+      summary: Statistik per season (dihitung dari data)
+      responses:
+        '200':
+          description: Statistik tiap season
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Statistik' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v2/grafik/rating-season:
+    get:
+      tags: [Grafik]
+      summary: Grafik batang rata-rata rating per season (QuickChart)
+      responses:
+        '200':
+          description: Gambar PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+
+  /v2/grafik/season/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdSeason'
+    get:
+      tags: [Grafik]
+      summary: Grafik garis rating tiap episode dalam satu season (QuickChart)
+      responses:
+        '200':
+          description: Gambar PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+
+  /v2/graphql:
+    post:
+      tags: [GraphQL]
+      summary: Endpoint GraphQL (query terbuka, mutation khusus admin)
+      description: |
+        Query: `daftarSeason` (beserta episode terkait) dan `episode(id)`.
+        Mutation: `tambahEpisode`, wajib token admin.
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GraphQLRequest' }
+      responses:
+        '200':
+          description: Hasil eksekusi (periksa field `errors` untuk kesalahan validasi)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphQLResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/season:
+    get:
+      tags: [v1 (deprecated)]
+      deprecated: true
+      summary: Daftar season (bentuk lama, akan dimatikan)
+      description: Gunakan `/v2/season`. Response memuat header `Sunset`.
+      responses:
+        '200':
+          description: Daftar season bentuk lama
+          headers:
+            Sunset: { $ref: '#/components/headers/Sunset' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SeasonV1' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/season/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdSeason'
+    get:
+      tags: [v1 (deprecated)]
+      deprecated: true
+      summary: Detail season (bentuk lama, akan dimatikan)
+      description: Gunakan `/v2/season/{id}`. Response memuat header `Sunset`.
+      responses:
+        '200':
+          description: Detail season bentuk lama
+          headers:
+            Sunset: { $ref: '#/components/headers/Sunset' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeasonV1' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
