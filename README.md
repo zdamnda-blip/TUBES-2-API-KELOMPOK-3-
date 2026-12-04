@@ -14,8 +14,8 @@ Proyek Final Project Kelompok 3, mata kuliah Rekayasa API (F09252013).
 1. Clone repository dan masuk ke foldernya:
 
    ```bash
-   git clone <alamat-repository-github>
-   cd tubes2-maraton
+   git clone https://github.com/zdamnda-blip/TUBES-2-API-KELOMPOK-3-.git
+   cd TUBES-2-API-KELOMPOK-3-
    ```
 
 2. Pasang dependensi (hanya `graphql`):
@@ -59,9 +59,9 @@ npm run client     # menjalankan client console (terminal lain)
 
 | Versi | Keterangan |
 |-------|------------|
-| `/v2` | Versi aktif. Pada season, `tahunRilis` menjadi `rilis: { tahun }` (plus `tanggal` bila ada). |
-| `/v1` | Deprecated, hanya GET, bentuk lama (`tahunRilis`). Response memuat header `Sunset` (30 Juni 2027). |
-| tanpa awalan | Sama seperti `/v1` (alamat Tugas 1). |
+| `/v2` | Versi aktif. Pada season, `tahunRilis` dan `tanggalRilis` digabung menjadi `rilis: { tahun, tanggal }`. |
+| `/v1` | Deprecated, hanya GET, bentuk lama (`tahunRilis`, `tanggalRilis`). Response memuat header `Sunset` (30 Juni 2027). |
+| tanpa awalan | Bentuk lama seperti `/v1`, tanpa header `Sunset` (alamat Tugas 1). |
 
 Contoh:
 

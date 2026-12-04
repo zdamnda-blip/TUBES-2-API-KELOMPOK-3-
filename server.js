@@ -12,7 +12,11 @@ const PORT = 3000;
 const FILE_SEASON = path.join(__dirname, 'data', 'season.json');
 const FILE_EPISODE = path.join(__dirname, 'data', 'episode.json');
 const auth = require('./auth');
+const { graphql, buildSchema, parse } = require('graphql');
 const FILE_USER = path.join(__dirname, 'data', 'users.json');
+
+// [VIONA] Tanggal /v1 resmi dimatikan. Dipakai untuk header Sunset.
+const V1_BERAKHIR = '2027-06-30T00:00:00Z';
 
 // -----------------------------------------------------------------------------
 // HELPER RESPONS
@@ -135,32 +139,43 @@ function cekEpisode(input) {
 }
 
 // -----------------------------------------------------------------------------
+// [VIONA] BENTUK KELUAR: pembeda response /v1 dan /v2
+//   /v1 (dan alamat tanpa versi) : bentuk lama Tugas 1 (tahunRilis, tanggalRilis)
+//   /v2 (breaking change)        : digabung menjadi rilis: { tahun, tanggal }
+// -----------------------------------------------------------------------------
+function bentukKeluar(versi, season) {
+    if (versi !== 'v2') return season;
+    const { tahunRilis, tanggalRilis, ...sisa } = season;
+    return { ...sisa, rilis: { tahun: tahunRilis, tanggal: tanggalRilis } };
+}
+
+// -----------------------------------------------------------------------------
 // HANDLER SEASON
 // -----------------------------------------------------------------------------
 
 // GET /season  (ditambah jumlahEpisode hasil hitung)
-async function daftarSeason(req, res) {
+async function daftarSeason(req, res, versi) {
     const seasons = await bacaData(FILE_SEASON);
     const episodes = await bacaData(FILE_EPISODE);
     const hasil = seasons.map((s) => ({
         ...s,
         jumlahEpisode: episodes.filter((e) => e.seasonId === s.id).length
     }));
-    kirimJSON(res, 200, hasil);
+    kirimJSON(res, 200, hasil.map((s) => bentukKeluar(versi, s)));
 }
 
 // GET /season/:id
-async function detailSeason(req, res, id) {
+async function detailSeason(req, res, id, versi) {
     const seasons = await bacaData(FILE_SEASON);
     const item = seasons.find((s) => s.id === id);
     if (!item) {
         return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
     }
-    kirimJSON(res, 200, item);
+    kirimJSON(res, 200, bentukKeluar(versi, item));
 }
 
 // POST /season
-async function tambahSeason(req, res) {
+async function tambahSeason(req, res, versi) {
     const input = await bacaBody(req);
     const pesan = cekSeason(input);
     if (pesan) return kirimError(res, 400, pesan);
@@ -173,11 +188,11 @@ async function tambahSeason(req, res) {
     await simpanData(FILE_SEASON, seasons);
 
     res.setHeader('Location', `/season/${idBaru}`);
-    kirimJSON(res, 201, item);
+    kirimJSON(res, 201, bentukKeluar(versi, item));
 }
 
 // PUT /season/:id
-async function ubahSeason(req, res, id) {
+async function ubahSeason(req, res, id, versi) {
     const input = await bacaBody(req);
     const seasons = await bacaData(FILE_SEASON);
     const index = seasons.findIndex((s) => s.id === id);
@@ -190,7 +205,7 @@ async function ubahSeason(req, res, id) {
 
     seasons[index] = { id, nomor: input.nomor, tahunRilis: input.tahunRilis, tanggalRilis: input.tanggalRilis, jumlahEpisode: input.jumlahEpisode, ratingSeason: input.ratingSeason };
     await simpanData(FILE_SEASON, seasons);
-    kirimJSON(res, 200, seasons[index]);
+    kirimJSON(res, 200, bentukKeluar(versi, seasons[index]));
 }
 
 // DELETE /season/:id 
@@ -464,13 +479,13 @@ function metodeTidakDidukung(req, res, diizinkan) {
     return kirimError(res, 405, `Method ${req.method} tidak didukung pada endpoint ini`);
 }
 
-async function routerSeason(req, res, segmen) {
+async function routerSeason(req, res, segmen, versi) {
     if (segmen.length > 2) return kirimError(res, 404, 'Endpoint tidak ditemukan');
 
     // /season
     if (segmen.length === 1) {
-        if (req.method === 'GET') return daftarSeason(req, res);
-        if (req.method === 'POST') return tambahSeason(req, res);
+        if (req.method === 'GET') return daftarSeason(req, res, versi);
+        if (req.method === 'POST') return tambahSeason(req, res, versi);
         return metodeTidakDidukung(req, res, 'GET, POST');
     }
 
@@ -478,8 +493,8 @@ async function routerSeason(req, res, segmen) {
     const id = ubahKeId(segmen[1]);
     if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
 
-    if (req.method === 'GET') return detailSeason(req, res, id);
-    if (req.method === 'PUT') return ubahSeason(req, res, id);
+    if (req.method === 'GET') return detailSeason(req, res, id, versi);
+    if (req.method === 'PUT') return ubahSeason(req, res, id, versi);
     if (req.method === 'DELETE') return hapusSeason(req, res, id);
     return metodeTidakDidukung(req, res, 'GET, PUT, DELETE');
 }
@@ -565,13 +580,187 @@ async function ambilSalat(tanggal) {
 }
 
 // ===== MARATON =====
+const DURASI_SALAT_MENIT = 30;
+const SALAT_DICEK = ['Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+function jamWita(ms) {
+  return new Date(ms).toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function waktuSah(mulai) {
+  const tanggal = new Date(`${mulai}:00+08:00`);
+  if (isNaN(tanggal)) return false;
+  const tglWita = new Date(tanggal.getTime() + 8 * 3600000)
+    .toISOString()
+    .slice(0, 10);
+  return tglWita === mulai.slice(0, 10) && jamWita(tanggal.getTime()) === mulai.slice(11, 16);
+}
+
+function susunJadwal(episodes, mulai) {
+  let waktu = new Date(`${mulai}:00+08:00`).getTime();
+  return episodes.map((e) => {
+    const awal = waktu;
+    waktu += e.durasiMenit * 60000;
+    return { episode: e, awal, akhir: waktu };
+  });
+}
+
+function cariBentrok(item, salat, tanggal) {
+  for (const nama of SALAT_DICEK) {
+    const awal = new Date(`${tanggal}T${salat[nama]}:00+08:00`).getTime();
+    const akhir = awal + DURASI_SALAT_MENIT * 60000;
+    if (item.awal < akhir && item.akhir > awal) return nama;
+  }
+  return null;
+}
+
+async function buatMaraton(seasonId, mulai) {
+  const semuaEpisode = await bacaData(FILE_EPISODE);
+  const episodes = semuaEpisode
+    .filter((e) => e.seasonId === seasonId)
+    .sort((a, b) => a.nomor - b.nomor);
+  if (episodes.length === 0) return null;
+
+  const tanggal = mulai.slice(0, 10);
+  const salat = await ambilSalat(tanggal);
+  const jadwal = susunJadwal(episodes, mulai);
+
+  return {
+    seasonId,
+    mulai,
+    selesai: jamWita(jadwal[jadwal.length - 1].akhir),
+    catatan: salat ? null : 'Jadwal salat tidak tersedia',
+    episode: jadwal.map((item) => ({
+      nomor: item.episode.nomor,
+      judul: item.episode.judul,
+      mulai: jamWita(item.awal),
+      selesai: jamWita(item.akhir),
+      bentrokSalat: salat ? cariBentrok(item, salat, tanggal) : null
+    }))
+  };
+}
+
+async function maratonSeason(req, res, segmen, url) {
+  if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+  const id = ubahKeId(segmen[1]);
+  if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
+
+  const mulai = url.searchParams.get('mulai');
+  const formatBenar = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(mulai);
+  if (!formatBenar || !waktuSah(mulai)) {
+    return kirimError(res, 400, 'Parameter mulai harus berformat YYYY-MM-DDTHH:mm dan berupa tanggal yang ada');
+  }
+
+  const hasil = await buatMaraton(id, mulai);
+  if (!hasil) return kirimError(res, 404, 'Season tidak ditemukan atau belum punya episode');
+  kirimJSON(res, 200, hasil);
+}
 // ===== GRAPHQL =====
+const schema = buildSchema(`
+  type Episode {
+    id: Int
+    seasonId: Int
+    nomor: Int
+    judul: String
+    tanggalTayang: String
+    durasiMenit: Int
+    rating: Float
+    sinopsis: String
+  }
+  type Season {
+    id: Int
+    nomor: Int
+    ratingSeason: Float
+    episode: [Episode]
+  }
+  type Query {
+    daftarSeason: [Season]
+    episode(id: Int!): Episode
+  }
+  type Mutation {
+    tambahEpisode(
+      seasonId: Int!
+      nomor: Int!
+      judul: String!
+      tanggalTayang: String!
+      durasiMenit: Int!
+      rating: Float!
+      sinopsis: String!
+    ): Episode
+  }
+`);
+
+const resolver = {
+  daftarSeason: async () => {
+    const seasons = await bacaData(FILE_SEASON);
+    const episodes = await bacaData(FILE_EPISODE);
+    return seasons.map((s) => ({
+      ...s,
+      episode: episodes.filter((e) => e.seasonId === s.id)
+    }));
+  },
+  episode: async ({ id }) => {
+    const episodes = await bacaData(FILE_EPISODE);
+    return episodes.find((e) => e.id === id) || null;
+  },
+  tambahEpisode: async (input) => {
+    const pesan = cekEpisode(input);
+    if (pesan) throw new Error(pesan);
+    const seasons = await bacaData(FILE_SEASON);
+    if (!seasons.some((s) => s.id === input.seasonId)) {
+      throw new Error(`season dengan id ${input.seasonId} tidak ditemukan`);
+    }
+    const episodes = await bacaData(FILE_EPISODE);
+    const item = { id: buatIdBaru(episodes), ...input, judul: input.judul.trim() };
+    episodes.push(item);
+    await simpanData(FILE_EPISODE, episodes);
+    return item;
+  }
+};
+
+async function graphqlHandler(req, res) {
+  if (req.method !== 'POST') return metodeTidakDidukung(req, res, 'POST');
+  const body = await bacaBody(req);
+  if (!body || typeof body.query !== 'string') {
+    return kirimError(res, 400, 'Body harus berisi query');
+  }
+
+  let dokumen;
+  try {
+    dokumen = parse(body.query);
+  } catch (err) {
+    return kirimError(res, 400, 'Query tidak valid');
+  }
+
+  const mutasi = dokumen.definitions.some((d) => d.operation === 'mutation');
+  if (mutasi) auth.wajibRole(auth.bacaPengguna(req), ['admin']);
+
+  const hasil = await graphql({
+    schema,
+    source: body.query,
+    rootValue: resolver,
+    variableValues: body.variables
+  });
+  kirimJSON(res, 200, hasil);
+}
 
 async function router(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const segmen = url.pathname.split('/').filter(Boolean);
 
-    // [versi]
+    // [versi]  -- [VIONA]
+    // Awalan /v1 atau /v2 dibuang dari segmen, sehingga sisanya diproses
+    // router Tugas 1 yang sama. Tanpa awalan, versi = null (bentuk lama).
+    let versi = null;
+    if (segmen[0] === 'v1' || segmen[0] === 'v2') versi = segmen.shift();
+    if (versi === 'v1') {
+        res.setHeader('Sunset', new Date(V1_BERAKHIR).toUTCString());
+        if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+    }
     // [keamanan]
     auth.periksaApiKey(req);
     if (segmen[0] === 'login') return tanganiLogin(req, res);
@@ -580,8 +769,10 @@ async function router(req, res) {
     }
 
     // [graphql dan maraton]
+    if (segmen[0] === 'graphql') return graphqlHandler(req, res);
+    if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
-    if (segmen[0] === 'season') return routerSeason(req, res, segmen);
+    if (segmen[0] === 'season') return routerSeason(req, res, segmen, versi);
     if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
     if (segmen[0] === 'grafik') return routerGrafik(req, res, segmen);
 
