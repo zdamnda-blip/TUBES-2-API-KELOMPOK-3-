@@ -15,6 +15,9 @@ const auth = require('./auth');
 const { graphql, buildSchema, parse } = require('graphql');
 const FILE_USER = path.join(__dirname, 'data', 'users.json');
 
+// [VIONA] Tanggal /v1 resmi dimatikan. Dipakai untuk header Sunset.
+const V1_BERAKHIR = '2027-06-30T00:00:00Z';
+
 // -----------------------------------------------------------------------------
 // HELPER RESPONS
 // -----------------------------------------------------------------------------
@@ -136,32 +139,43 @@ function cekEpisode(input) {
 }
 
 // -----------------------------------------------------------------------------
+// [VIONA] BENTUK KELUAR: pembeda response /v1 dan /v2
+//   /v1 (dan alamat tanpa versi) : bentuk lama Tugas 1 (tahunRilis, tanggalRilis)
+//   /v2 (breaking change)        : digabung menjadi rilis: { tahun, tanggal }
+// -----------------------------------------------------------------------------
+function bentukKeluar(versi, season) {
+    if (versi !== 'v2') return season;
+    const { tahunRilis, tanggalRilis, ...sisa } = season;
+    return { ...sisa, rilis: { tahun: tahunRilis, tanggal: tanggalRilis } };
+}
+
+// -----------------------------------------------------------------------------
 // HANDLER SEASON
 // -----------------------------------------------------------------------------
 
 // GET /season  (ditambah jumlahEpisode hasil hitung)
-async function daftarSeason(req, res) {
+async function daftarSeason(req, res, versi) {
     const seasons = await bacaData(FILE_SEASON);
     const episodes = await bacaData(FILE_EPISODE);
     const hasil = seasons.map((s) => ({
         ...s,
         jumlahEpisode: episodes.filter((e) => e.seasonId === s.id).length
     }));
-    kirimJSON(res, 200, hasil);
+    kirimJSON(res, 200, hasil.map((s) => bentukKeluar(versi, s)));
 }
 
 // GET /season/:id
-async function detailSeason(req, res, id) {
+async function detailSeason(req, res, id, versi) {
     const seasons = await bacaData(FILE_SEASON);
     const item = seasons.find((s) => s.id === id);
     if (!item) {
         return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
     }
-    kirimJSON(res, 200, item);
+    kirimJSON(res, 200, bentukKeluar(versi, item));
 }
 
 // POST /season
-async function tambahSeason(req, res) {
+async function tambahSeason(req, res, versi) {
     const input = await bacaBody(req);
     const pesan = cekSeason(input);
     if (pesan) return kirimError(res, 400, pesan);
@@ -174,11 +188,11 @@ async function tambahSeason(req, res) {
     await simpanData(FILE_SEASON, seasons);
 
     res.setHeader('Location', `/season/${idBaru}`);
-    kirimJSON(res, 201, item);
+    kirimJSON(res, 201, bentukKeluar(versi, item));
 }
 
 // PUT /season/:id
-async function ubahSeason(req, res, id) {
+async function ubahSeason(req, res, id, versi) {
     const input = await bacaBody(req);
     const seasons = await bacaData(FILE_SEASON);
     const index = seasons.findIndex((s) => s.id === id);
@@ -191,7 +205,7 @@ async function ubahSeason(req, res, id) {
 
     seasons[index] = { id, nomor: input.nomor, tahunRilis: input.tahunRilis, tanggalRilis: input.tanggalRilis, jumlahEpisode: input.jumlahEpisode, ratingSeason: input.ratingSeason };
     await simpanData(FILE_SEASON, seasons);
-    kirimJSON(res, 200, seasons[index]);
+    kirimJSON(res, 200, bentukKeluar(versi, seasons[index]));
 }
 
 // DELETE /season/:id 
@@ -465,13 +479,13 @@ function metodeTidakDidukung(req, res, diizinkan) {
     return kirimError(res, 405, `Method ${req.method} tidak didukung pada endpoint ini`);
 }
 
-async function routerSeason(req, res, segmen) {
+async function routerSeason(req, res, segmen, versi) {
     if (segmen.length > 2) return kirimError(res, 404, 'Endpoint tidak ditemukan');
 
     // /season
     if (segmen.length === 1) {
-        if (req.method === 'GET') return daftarSeason(req, res);
-        if (req.method === 'POST') return tambahSeason(req, res);
+        if (req.method === 'GET') return daftarSeason(req, res, versi);
+        if (req.method === 'POST') return tambahSeason(req, res, versi);
         return metodeTidakDidukung(req, res, 'GET, POST');
     }
 
@@ -479,8 +493,8 @@ async function routerSeason(req, res, segmen) {
     const id = ubahKeId(segmen[1]);
     if (id === null) return kirimError(res, 400, 'id harus berupa bilangan bulat positif');
 
-    if (req.method === 'GET') return detailSeason(req, res, id);
-    if (req.method === 'PUT') return ubahSeason(req, res, id);
+    if (req.method === 'GET') return detailSeason(req, res, id, versi);
+    if (req.method === 'PUT') return ubahSeason(req, res, id, versi);
     if (req.method === 'DELETE') return hapusSeason(req, res, id);
     return metodeTidakDidukung(req, res, 'GET, PUT, DELETE');
 }
@@ -738,7 +752,15 @@ async function router(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const segmen = url.pathname.split('/').filter(Boolean);
 
-    // [versi]
+    // [versi]  -- [VIONA]
+    // Awalan /v1 atau /v2 dibuang dari segmen, sehingga sisanya diproses
+    // router Tugas 1 yang sama. Tanpa awalan, versi = null (bentuk lama).
+    let versi = null;
+    if (segmen[0] === 'v1' || segmen[0] === 'v2') versi = segmen.shift();
+    if (versi === 'v1') {
+        res.setHeader('Sunset', new Date(V1_BERAKHIR).toUTCString());
+        if (req.method !== 'GET') return metodeTidakDidukung(req, res, 'GET');
+    }
     // [keamanan]
     auth.periksaApiKey(req);
     if (segmen[0] === 'login') return tanganiLogin(req, res);
@@ -750,7 +772,7 @@ async function router(req, res) {
     if (segmen[0] === 'graphql') return graphqlHandler(req, res);
     if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
-    if (segmen[0] === 'season') return routerSeason(req, res, segmen);
+    if (segmen[0] === 'season') return routerSeason(req, res, segmen, versi);
     if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
     if (segmen[0] === 'grafik') return routerGrafik(req, res, segmen);
 
