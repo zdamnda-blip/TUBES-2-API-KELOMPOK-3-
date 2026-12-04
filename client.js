@@ -15,14 +15,18 @@ const rl = readline.createInterface({
 // -----------------------------------------------------------------------------
 
 // Memanggil API. 
+const API_KEY = process.env.API_KEY;
+let token = null;
+
 async function panggil(metode, alamat, body) {
-    const opsi = { method: metode, headers: {} };
+    const opsi = { method: metode, headers: { 'X-API-Key': API_KEY } };
+    if (token) opsi.headers.Authorization = `Bearer ${token}`;
     if (body) {
         opsi.headers['Content-Type'] = 'application/json';
         opsi.body = JSON.stringify(body);
     }
     try {
-        return await fetch(BASE_URL + alamat, opsi);
+        return await fetch(`${BASE_URL}/v2${alamat}`, opsi);
     } catch (err) {
         throw new Error('Server tidak dapat dihubungi. Pastikan server sudah berjalan.');
     }
@@ -51,7 +55,7 @@ async function hapusData(respons) {
 function cetakSeason(s) {
     console.log(`\nSeason ${s.nomor}`);
     console.log(`  ID season      : ${s.id}`);
-    console.log(`  Tahun rilis    : ${s.tahunRilis}`);
+    console.log(`  Tahun rilis    : ${s.rilis.tahun}`);
     if (s.jumlahEpisode !== undefined) {
         console.log(`  Jumlah episode : ${s.jumlahEpisode}`);
     }
@@ -67,7 +71,7 @@ function cetakDaftarSeason(daftar) {
     }
     console.log(`Ditemukan ${daftar.length} season`);
     for (const s of daftar) {
-        console.log(`  [${s.id}] Season ${s.nomor}  rilis ${s.tahunRilis}  ${s.jumlahEpisode} episode`);
+        console.log(`  [${s.id}] Season ${s.nomor}  rilis ${s.rilis.tahun}  ${s.jumlahEpisode} episode`);
     }
 }
 
@@ -273,6 +277,33 @@ async function grafikSeason() {
 }
 
 // -----------------------------------------------------------------------------
+// LOGIN & JADWAL MARATON
+// -----------------------------------------------------------------------------
+async function login() {
+    const username = await tanya('Username: ');
+    const password = await tanya('Password: ');
+    const data = await ambilData(await panggil('POST', '/login', { username, password }));
+    if (!data) return;
+    token = data.token;
+    console.log('Login berhasil.');
+}
+
+async function jadwalMaraton() {
+    const id = await tanya('ID season: ');
+    const mulai = await tanya('Jam mulai (YYYY-MM-DDTHH:mm): ');
+    const alamat = `/season/${id}/maraton?mulai=${encodeURIComponent(mulai)}`;
+    const data = await ambilData(await panggil('GET', alamat));
+    if (!data) return;
+
+    console.log(`\nMulai ${data.mulai} WITA, selesai ${data.selesai}`);
+    if (data.catatan) console.log(data.catatan);
+    for (const e of data.episode) {
+        const bentrok = e.bentrokSalat ? ` (bentrok ${e.bentrokSalat})` : '';
+        console.log(`  Ep ${e.nomor}: ${e.mulai} - ${e.selesai}${bentrok}`);
+    }
+}
+
+// -----------------------------------------------------------------------------
 // MENU UTAMA
 // -----------------------------------------------------------------------------
 const MENU_SEASON = {
@@ -326,10 +357,12 @@ const MENU_UTAMA = {
     '1': ['Kelola season', () => jalankanMenu('KELOLA SEASON', MENU_SEASON, 'Kembali')],
     '2': ['Kelola episode', () => jalankanMenu('KELOLA EPISODE', MENU_EPISODE, 'Kembali')],
     '3': ['Hitung statistik', lihatStatistik],
-    '4': ['Tampilkan grafik', () => jalankanMenu('TAMPILKAN GRAFIK', MENU_GRAFIK, 'Kembali')]
+    '4': ['Tampilkan grafik', () => jalankanMenu('TAMPILKAN GRAFIK', MENU_GRAFIK, 'Kembali')],
+    '5': ['Jadwal maraton', jadwalMaraton]
 };
 
 async function main() {
+    await login();
     await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
     rl.close();
     console.log('Sampai jumpa.');
