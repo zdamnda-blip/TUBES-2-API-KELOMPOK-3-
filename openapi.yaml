@@ -4,11 +4,14 @@ info:
   version: 2.0.0
   description: |
     API season dan episode Stranger Things, dengan statistik, grafik, GraphQL, dan
-    jadwal maraton yang menandai episode yang berbenturan dengan waktu salat di
-    Palu (WITA).
+    jadwal maraton yang menyisipkan jeda salat pada episode yang berbenturan
+    dengan waktu salat di Palu (WITA).
 
-    **Versioning lewat URL.** `/v2` adalah versi aktif. `/v1` hanya GET, memakai
-    bentuk lama, dan ditandai deprecated (response memuat header `Sunset`).
+    **Versioning lewat URL.** `/v2` adalah versi aktif. `/v1` hanya melayani GET,
+    memakai bentuk lama, dan ditandai deprecated (response memuat header `Sunset`).
+    Method lain di `/v1` dijawab 405 dengan header `Allow: GET` setelah API key
+    diperiksa. Login, GraphQL, dan jadwal maraton hanya tersedia di `/v2`. Endpoint
+    `/v1` untuk episode, statistik, dan grafik berbentuk sama dengan `/v2`.
     Alamat tanpa awalan versi memakai bentuk lama.
     Breaking change `/v2`: pada season, `tahunRilis` dan `tanggalRilis` digabung
     menjadi `rilis: { tahun, tanggal }`. Input POST dan PUT tidak berubah.
@@ -139,12 +142,10 @@ components:
       type: object
       properties:
         seasonId: { type: integer, example: 1 }
-        mulai: { type: string, example: "2026-12-05T19:00" }
-        selesai: { type: string, example: "01:35", description: Jam selesai (WITA) }
-        catatan:
-          type: string
-          nullable: true
-          description: Terisi jika jadwal salat tidak tersedia
+        mulai: { type: string, example: '2026-12-05T19:00' }
+        selesai: { type: string, description: 'Jam selesai (WITA), sudah termasuk jeda salat' }
+        totalJedaMenit: { type: integer, description: 'Jumlah semua jeda salat dalam menit' }
+        catatan: { type: string, nullable: true, description: 'Terisi jika jadwal salat tidak tersedia' }
         episode:
           type: array
           items:
@@ -152,12 +153,10 @@ components:
             properties:
               nomor: { type: integer }
               judul: { type: string }
-              mulai: { type: string, example: "19:00" }
-              selesai: { type: string, example: "19:47" }
-              bentrokSalat:
-                type: string
-                nullable: true
-                description: Nama salat yang berbenturan (Dhuhr, Asr, Maghrib, Isha) atau null
+              mulai: { type: string }
+              selesai: { type: string, description: 'Jam selesai episode, sudah termasuk jeda bila ada' }
+              bentrokSalat: { type: string, nullable: true, description: 'Nama salat yang berbenturan, atau null' }
+              jedaMenit: { type: integer, description: 'Lama jeda salat yang ditambahkan, 0 bila tidak bentrok' }
     GraphQLRequest:
       type: object
       required: [query]
@@ -329,10 +328,12 @@ paths:
       - $ref: '#/components/parameters/IdSeason'
     get:
       tags: [Maraton]
-      summary: Jadwal maraton satu season, dengan penanda bentrok salat (WITA)
+      summary: Jadwal maraton satu season, dengan jeda salat (WITA)
       description: |
-        Bila jadwal salat dari Aladhan tidak tersedia, jadwal tetap keluar dengan
-        `catatan` terisi dan `bentrokSalat` bernilai null.
+        Episode yang berbenturan dengan waktu salat diberi jeda (30 menit), sehingga
+        jam episode sesudahnya bergeser. Bila jadwal salat dari Aladhan tidak
+        tersedia, jadwal tetap keluar tanpa jeda: `catatan` terisi, `bentrokSalat`
+        bernilai null, dan `totalJedaMenit` bernilai 0. Hanya tersedia di `/v2`.
       parameters:
         - name: mulai
           in: query
@@ -500,8 +501,9 @@ paths:
       summary: Endpoint GraphQL (query terbuka, mutation khusus admin)
       description: |
         Query: `daftarSeason` (beserta episode terkait) dan `episode(id)`.
-        Mutation: `tambahEpisode`, wajib token admin.
+        Query hanya memerlukan API key. Mutation: `tambahEpisode`, wajib token admin.
       security:
+        - ApiKeyAuth: []
         - ApiKeyAuth: []
           BearerAuth: []
       requestBody:
