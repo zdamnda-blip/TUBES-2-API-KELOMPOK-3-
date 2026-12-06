@@ -18,6 +18,7 @@ const rl = readline.createInterface({
 const API_KEY = process.env.API_KEY;
 let token = null;
 let role = null;
+let versi = 'v2'; // versi API yang sedang dipakai (v1 hanya baca)
 
 function bacaRole(t) {
     try {
@@ -28,7 +29,7 @@ function bacaRole(t) {
     }
 }
 
-async function panggil(metode, alamat, body) {
+async function panggil(metode, alamat, body, versiPakai = versi) {
     const opsi = { method: metode, headers: { 'X-API-Key': API_KEY } };
     if (token) opsi.headers.Authorization = `Bearer ${token}`;
     if (body) {
@@ -36,15 +37,29 @@ async function panggil(metode, alamat, body) {
         opsi.body = JSON.stringify(body);
     }
     try {
-        return await fetch(`${BASE_URL}/v2${alamat}`, opsi);
+        return await fetch(`${BASE_URL}/${versiPakai}${alamat}`, opsi);
     } catch (err) {
         throw new Error('Server tidak dapat dihubungi. Pastikan server sudah berjalan.');
     }
 }
 
+// Menampilkan peringatan bila server mengirim header Sunset (hanya pada /v1).
+function tampilkanSunset(respons) {
+    const sunset = respons.headers.get('sunset');
+    if (!sunset) return;
+    const tanggal = new Date(sunset);
+    const tanggalTeks = tanggal.toLocaleDateString('id-ID', {
+        timeZone: 'Asia/Makassar', day: 'numeric', month: 'long', year: 'numeric'
+    });
+    const sisaHari = Math.ceil((tanggal - Date.now()) / 86400000);
+    const sisa = sisaHari > 0 ? ` (${sisaHari} hari lagi)` : ' (sudah lewat)';
+    console.log(`Peringatan: API ${versi} akan dihentikan pada ${tanggalTeks}${sisa}. Gunakan API v2.`);
+}
+
 // Mengambil data JSON dari respons.
 async function ambilData(respons) {
     const data = await respons.json();
+    tampilkanSunset(respons);
     if (!respons.ok) {
         console.log(`Gagal [${respons.status}]: ${data.error}`);
         return null;
@@ -61,15 +76,24 @@ async function hapusData(respons) {
     await ambilData(respons); 
 }
 
+// Season /v1 memakai tahunRilis dan tanggalRilis, season /v2 memakai rilis { tahun, tanggal }.
+function tahunRilis(s) {
+    return s.rilis ? s.rilis.tahun : s.tahunRilis;
+}
+
+function tanggalRilis(s) {
+    return s.rilis ? s.rilis.tanggal : s.tanggalRilis;
+}
+
 // Menampilkan satu season
 function cetakSeason(s) {
     console.log(`\nSeason ${s.nomor}`);
     console.log(`  ID season      : ${s.id}`);
-    console.log(`  Tahun rilis    : ${s.rilis.tahun}`);
+    console.log(`  Tahun rilis    : ${tahunRilis(s)}`);
     if (s.jumlahEpisode !== undefined) {
         console.log(`  Jumlah episode : ${s.jumlahEpisode}`);
     }
-    console.log('  Tanggal rilis  : ' + (s.rilis.tanggal || '-'));
+    console.log('  Tanggal rilis  : ' + (tanggalRilis(s) || '-'));
     console.log('  Rating season  : ' + (s.ratingSeason || '-'));
 }
 
@@ -81,7 +105,7 @@ function cetakDaftarSeason(daftar) {
     }
     console.log(`Ditemukan ${daftar.length} season`);
     for (const s of daftar) {
-        console.log(`  [${s.id}] Season ${s.nomor}  rilis ${s.rilis.tahun}  ${s.jumlahEpisode} episode`);
+        console.log(`  [${s.id}] Season ${s.nomor}  rilis ${tahunRilis(s)}  ${s.jumlahEpisode} episode`);
     }
 }
 
@@ -265,6 +289,7 @@ async function lihatStatistik() {
 // Mengambil gambar PNG dari server lalu menyimpannya ke folder grafik/
 async function simpanGrafik(alamat, namaFile) {
     const respons = await panggil('GET', alamat);
+    tampilkanSunset(respons);
     if (!respons.ok) {
         const data = await respons.json();
         console.log(`Gagal [${respons.status}]: ${data.error}`);
@@ -287,12 +312,13 @@ async function grafikSeason() {
 }
 
 // -----------------------------------------------------------------------------
-// LOGIN & JADWAL MARATON
+// LOGIN, PILIHAN VERSI & JADWAL MARATON
 // -----------------------------------------------------------------------------
 async function login() {
     const username = await tanya('Username: ');
     const password = await tanya('Password: ');
-    const data = await ambilData(await panggil('POST', '/login', { username, password }));
+    // Login hanya tersedia di /v2, jadi versinya selalu dipaku ke v2.
+    const data = await ambilData(await panggil('POST', '/login', { username, password }, 'v2'));
     if (!data) return false;
     token = data.token;
     role = bacaRole(token);
@@ -300,7 +326,17 @@ async function login() {
     return true;
 }
 
+async function pilihVersi() {
+    const pilihan = await tanya('Pakai API versi berapa? (1 atau 2, Enter untuk 2): ');
+    versi = pilihan === '1' ? 'v1' : 'v2';
+    console.log(`Memakai API ${versi}.`);
+}
+
 async function jadwalMaraton() {
+    if (versi !== 'v2') {
+        console.log('Jadwal maraton hanya tersedia di API v2.');
+        return;
+    }
     const id = await tanya('ID season: ');
     const mulai = await tanya('Jam mulai (YYYY-MM-DDTHH:mm): ');
     const alamat = `/season/${id}/maraton?mulai=${encodeURIComponent(mulai)}`;
@@ -308,9 +344,12 @@ async function jadwalMaraton() {
     if (!data) return;
 
     console.log(`\nMulai ${data.mulai} WITA, selesai ${data.selesai}`);
+    console.log(`Total jeda salat: ${data.totalJedaMenit} menit`);
     if (data.catatan) console.log(data.catatan);
     for (const e of data.episode) {
-        const bentrok = e.bentrokSalat ? ` (bentrok ${e.bentrokSalat})` : '';
+        const bentrok = e.bentrokSalat
+            ? ` (bentrok ${e.bentrokSalat}, jeda ${e.jedaMenit} menit)`
+            : '';
         console.log(`  Ep ${e.nomor}: ${e.mulai} - ${e.selesai}${bentrok}`);
     }
 }
@@ -342,7 +381,7 @@ const MENU_GRAFIK = {
 
 async function jalankanMenu(judul, menu, labelKeluar) {
     while (true) {
-        console.log(`\n=== ${judul} ===`);
+        console.log(`\n=== ${judul} (API ${versi}) ===`);
         for (const nomor in menu) {
             console.log(`${nomor}. ${menu[nomor][0]}`);
         }
@@ -361,6 +400,11 @@ async function jalankanMenu(judul, menu, labelKeluar) {
             continue;
         }
 
+        if (menu[pilihan][2] && versi === 'v1') {
+            console.log('API v1 hanya mendukung baca. Ganti ke v2 untuk mengubah data.');
+            continue;
+        }
+
         try {
             await menu[pilihan][1]();
         } catch (err) {
@@ -375,7 +419,8 @@ const MENU_UTAMA = {
     '2': ['Kelola episode', () => jalankanMenu('KELOLA EPISODE', MENU_EPISODE, 'Kembali')],
     '3': ['Hitung statistik', lihatStatistik],
     '4': ['Tampilkan grafik', () => jalankanMenu('TAMPILKAN GRAFIK', MENU_GRAFIK, 'Kembali')],
-    '5': ['Jadwal maraton', jadwalMaraton]
+    '5': ['Jadwal maraton (hanya v2)', jadwalMaraton],
+    '6': ['Ganti versi API', pilihVersi]
 };
 
 async function main() {
@@ -388,7 +433,10 @@ async function main() {
             break;
         }
     }
-    if (berhasil) await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
+    if (berhasil) {
+        await pilihVersi();
+        await jalankanMenu('HAWKINS DASHBOARD', MENU_UTAMA, 'Keluar');
+    }
     rl.close();
     console.log('Sampai jumpa.');
 }
