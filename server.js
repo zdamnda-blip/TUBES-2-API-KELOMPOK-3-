@@ -85,7 +85,7 @@ function buatIdBaru(data) {
 }
 
 // -----------------------------------------------------------------------------
-// VALIDASI (tipe data sekarang number, bukan string seperti kode lama)
+// VALIDASI 
 // -----------------------------------------------------------------------------
 function bukanObjek(input) {
     return input === null || typeof input !== 'object' || Array.isArray(input);
@@ -600,13 +600,16 @@ function waktuSah(mulai) {
   return tglWita === mulai.slice(0, 10) && jamWita(tanggal.getTime()) === mulai.slice(11, 16);
 }
 
-function susunJadwal(episodes, mulai) {
-  let waktu = new Date(`${mulai}:00+08:00`).getTime();
-  return episodes.map((e) => {
-    const awal = waktu;
-    waktu += e.durasiMenit * 60000;
-    return { episode: e, awal, akhir: waktu };
-  });
+function susunJadwal(episodes, mulai, salat, tanggal) {
+    let waktu = new Date(`${mulai}:00+08:00`).getTime();
+    return episodes.map((e) => {
+        const item = { episode: e, awal: waktu, akhir: waktu + e.durasiMenit * 60000 };
+        item.bentrok = salat ? cariBentrok(item, salat, tanggal) : null;
+        item.jedaMenit = item.bentrok ? DURASI_SALAT_MENIT : 0;
+        item.akhir += item.jedaMenit * 60000;
+        waktu = item.akhir;
+        return item;
+    });
 }
 
 function cariBentrok(item, salat, tanggal) {
@@ -619,29 +622,32 @@ function cariBentrok(item, salat, tanggal) {
 }
 
 async function buatMaraton(seasonId, mulai) {
-  const semuaEpisode = await bacaData(FILE_EPISODE);
-  const episodes = semuaEpisode
-    .filter((e) => e.seasonId === seasonId)
-    .sort((a, b) => a.nomor - b.nomor);
-  if (episodes.length === 0) return null;
+    const semuaEpisode = await bacaData(FILE_EPISODE);
+    const episodes = semuaEpisode
+        .filter((e) => e.seasonId === seasonId)
+        .sort((a, b) => a.nomor - b.nomor);
+    if (episodes.length === 0) return null;
 
-  const tanggal = mulai.slice(0, 10);
-  const salat = await ambilSalat(tanggal);
-  const jadwal = susunJadwal(episodes, mulai);
+    const tanggal = mulai.slice(0, 10);
+    const salat = await ambilSalat(tanggal);
+    const jadwal = susunJadwal(episodes, mulai, salat, tanggal);
+    const totalJeda = jadwal.reduce((jumlah, item) => jumlah + item.jedaMenit, 0);
 
-  return {
-    seasonId,
-    mulai,
-    selesai: jamWita(jadwal[jadwal.length - 1].akhir),
-    catatan: salat ? null : 'Jadwal salat tidak tersedia',
-    episode: jadwal.map((item) => ({
-      nomor: item.episode.nomor,
-      judul: item.episode.judul,
-      mulai: jamWita(item.awal),
-      selesai: jamWita(item.akhir),
-      bentrokSalat: salat ? cariBentrok(item, salat, tanggal) : null
-    }))
-  };
+    return {
+        seasonId,
+        mulai,
+        selesai: jamWita(jadwal[jadwal.length - 1].akhir),
+        totalJedaMenit: totalJeda,
+        catatan: salat ? null : 'Jadwal salat tidak tersedia',
+        episode: jadwal.map((item) => ({
+            nomor: item.episode.nomor,
+            judul: item.episode.judul,
+            mulai: jamWita(item.awal),
+            selesai: jamWita(item.akhir),
+            bentrokSalat: item.bentrok,
+            jedaMenit: item.jedaMenit
+        }))
+    };
 }
 
 async function maratonSeason(req, res, segmen, url) {
@@ -752,9 +758,7 @@ async function router(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const segmen = url.pathname.split('/').filter(Boolean);
 
-    // [versi]  -- [VIONA]
-    // Awalan /v1 atau /v2 dibuang dari segmen, sehingga sisanya diproses
-    // router Tugas 1 yang sama. Tanpa awalan, versi = null (bentuk lama).
+    // [versi]  
     let versi = null;
     if (segmen[0] === 'v1' || segmen[0] === 'v2') versi = segmen.shift();
     if (versi === 'v1') {
@@ -769,8 +773,8 @@ async function router(req, res) {
     }
 
     // [graphql dan maraton]
+    if (segmen[0] === 'season' && segmen[2] === 'maraton' && versi === 'v2') {return maratonSeason(req, res, segmen, url);}
     if (segmen[0] === 'graphql') return graphqlHandler(req, res);
-    if (segmen[0] === 'season' && segmen[2] === 'maraton') { return maratonSeason(req, res, segmen, url);}
 
     if (segmen[0] === 'season') return routerSeason(req, res, segmen, versi);
     if (segmen[0] === 'episode') return routerEpisode(req, res, segmen, url);
