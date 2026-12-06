@@ -541,17 +541,19 @@ async function routerGrafik(req, res, segmen) {
 // ===== KEAMANAN =====
 async function tanganiLogin(req, res) {
     if (req.method !== 'POST') return metodeTidakDidukung(req, res, 'POST');
-    const input = await bacaBody(req);
-    const lengkap = input !== null
-        && typeof input.username === 'string'
-        && typeof input.password === 'string';
-    if (!lengkap) return kirimError(res, 400, 'Body harus memuat username dan password');
 
-    const users = await bacaData(FILE_USER);
-    const user = users.find((u) => u.username === input.username);
-    if (!user || !auth.passwordCocok(input.password, user)) {
+    const input = await bacaBody(req);
+    const { username, password } = input || {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+        return kirimError(res, 400, 'Body harus memuat username dan password bertipe teks');
+    }
+
+    const daftarUser = await bacaData(FILE_USER);
+    const user = daftarUser.find((u) => u.username === username);
+    if (!user || !auth.passwordCocok(password, user)) {
         return kirimError(res, 401, 'Username atau password salah');
     }
+
     kirimJSON(res, 200, {
         token: auth.buatToken(user),
         tokenType: 'Bearer',
@@ -768,7 +770,8 @@ async function router(req, res) {
     // [keamanan]
     auth.periksaApiKey(req);
     if (segmen[0] === 'login') return tanganiLogin(req, res);
-    if (req.method !== 'GET' && segmen[0] !== 'graphql') {
+    const butuhAdmin = req.method !== 'GET' && segmen[0] !== 'graphql';
+    if (butuhAdmin) {
         auth.wajibRole(auth.bacaPengguna(req), ['admin']);
     }
 
