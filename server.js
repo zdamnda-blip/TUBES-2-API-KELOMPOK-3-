@@ -171,7 +171,9 @@ async function detailSeason(req, res, id, versi) {
     if (!item) {
         return kirimError(res, 404, `season dengan id ${id} tidak ditemukan`);
     }
-    kirimJSON(res, 200, bentukKeluar(versi, item));
+    const episodes = await bacaData(FILE_EPISODE);
+    const jumlahEpisode = episodes.filter((e) => e.seasonId === id).length;
+    kirimJSON(res, 200, bentukKeluar(versi, { ...item, jumlahEpisode }));
 }
 
 // POST /season
@@ -187,7 +189,7 @@ async function tambahSeason(req, res, versi) {
     seasons.push(item);
     await simpanData(FILE_SEASON, seasons);
 
-    res.setHeader('Location', `/season/${idBaru}`);
+    res.setHeader('Location', `${versi ? '/' + versi : ''}/season/${idBaru}`);
     kirimJSON(res, 201, bentukKeluar(versi, item));
 }
 
@@ -384,13 +386,15 @@ async function kirimGrafik(res, config) {
         chart: config
     };
 
-    let respons;
+    let respons, gambar;
     try {
         respons = await fetch('https://quickchart.io/chart', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(permintaan)
+            body: JSON.stringify(permintaan),
+            signal: AbortSignal.timeout(8000)
         });
+        if (respons.ok) gambar = Buffer.from(await respons.arrayBuffer());
     } catch (err) {
         console.error('Network error:', err.message);
         return kirimError(res, 502, 'QuickChart tidak dapat dihubungi');
@@ -401,7 +405,6 @@ async function kirimGrafik(res, config) {
         return kirimError(res, 502, `QuickChart gagal membuat grafik (status ${respons.status})`);
     }
 
-    const gambar = Buffer.from(await respons.arrayBuffer());
     res.writeHead(200, {
         'Content-Type': 'image/png',
         'Content-Length': gambar.length
